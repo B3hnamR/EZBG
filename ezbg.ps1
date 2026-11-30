@@ -331,14 +331,19 @@ function Invoke-Play([string]$Name, [string]$Prof) {
     # start save (toolkit paths.save_seed): every run starts from the same
     # save, so A/B runs are in the same place. The game autosaves over it, so
     # it is put back before each run; what was there is moved to saves-<time>.
-    $seed = (Get-Toolkit).paths.save_seed
-    if ($seed -and -not $KeepSave -and -not $Dry -and (Test-Path -LiteralPath $seed)) {
-        foreach ($user in @(Get-ChildItem -LiteralPath $seed -Directory)) {
-            $saves = Join-Path $data '7952987A\saves'
-            $dest = Join-Path $saves $user.Name
-            if (Test-Path -LiteralPath $dest) {
-                if (@(Get-ChildItem -LiteralPath $dest -Recurse -File).Count) {
-                    $bak = Join-Path $data ('7952987A\saves-{0}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+      $seed = (Get-Toolkit).paths.save_seed
+      # The title keeps its saves under the player's profile id (paths.profile_id in
+      # toolkit.json; the id of this machine's player is the fallback).
+      $profileId = '7952987A'
+      $pidSetting = (Get-Toolkit).paths.PSObject.Properties['profile_id']
+      if ($null -ne $pidSetting -and $pidSetting.Value) { $profileId = [string]$pidSetting.Value }
+      if ($seed -and -not $KeepSave -and -not $Dry -and (Test-Path -LiteralPath $seed)) {
+          foreach ($user in @(Get-ChildItem -LiteralPath $seed -Directory)) {
+              $saves = Join-Path $data "$profileId\saves"
+              $dest = Join-Path $saves $user.Name
+              if (Test-Path -LiteralPath $dest) {
+                  if (@(Get-ChildItem -LiteralPath $dest -Recurse -File).Count) {
+                      $bak = Join-Path $data ('{0}\saves-{1}' -f $profileId, (Get-Date -Format 'yyyyMMdd-HHmmss'))
                     New-Item -ItemType Directory -Force -Path $bak | Out-Null
                     Move-Item -LiteralPath $dest -Destination $bak
                 } else { Remove-Item -LiteralPath $dest -Recurse -Force }

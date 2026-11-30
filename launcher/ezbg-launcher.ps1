@@ -45,7 +45,9 @@ function Save-Settings($s) {
 
 # ---- vendor files -------------------------------------------------------------
 function Get-StreamlineDir {
-    foreach ($d in @((Join-Path (Get-Path2 'work') 'sdk\streamline\bin\x64'), 'C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64')) {
+    # Where scripts\get-upscalers.ps1 puts it. (A second folder, a path on its first
+    # author's machine, used to be looked at after this one.)
+    foreach ($d in @((Join-Path (Get-Path2 'work') 'sdk\streamline\bin\x64'))) {
         if ($d -and (Test-Path -LiteralPath (Join-Path $d 'sl.interposer.dll'))) { return $d }
     }
     return $null
