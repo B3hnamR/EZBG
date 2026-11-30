@@ -1,0 +1,28 @@
+# EZBG: per-machine state, never committed.
+# Builds (binaries + PDBs), every run's log, the launcher's saved choices, backups.
+state/*
+# ...except the pin receipts: which commit of each source was verified, and when.
+!state/pins/
+!state/pins/**
+
+# Windows folder decoration
+desktop.ini
+Thumbs.db
+
+# Editor / OS scratch
+.vscode/
+.idea/
+*.swp
+*.tmp
+~$*
+
+# Build outputs that might land beside the scripts
+*.exe
+*.pdb
+*.dll
+bin/
+obj/
+target/
+
+# The game's own settings file, if a tool ever copies it here
+victory-settings.txt
