@@ -156,12 +156,17 @@ function Get-FrameStats([string[]]$Lines) {
     }
 }
 
-function Get-Verdict([string]$Log, [int]$ExitCode, [bool]$StillRunning, [bool]$BenchClosed = $false) {
+function Get-Verdict([string]$Log, [int]$ExitCode, [bool]$StillRunning, [bool]$BenchClosed = $false, [bool]$Measured = $true) {
     $v = @()
     if ($Log -match 'device was lost|DEVICE_REMOVED|DXGI_ERROR_DEVICE_HUNG|GetDeviceRemovedReason') { $v += 'device-lost' }
     if ($Log -match '0x8007000E|E_OUTOFMEMORY|0x800705AF|error 1455|paging file is too small|memory allocation of \d+ bytes failed|os error 1450') { $v += 'out-of-memory' }
     if ($Log -match "the title's own DLLs are missing|missing dlls") { $v += 'missing-dlls' }
-    if ($Log -match 'panicked at|0xC0000005|access violation|EXCEPTION_ACCESS_VIOLATION') { $v += 'crash' }
+    # A first-chance exception is one the program handles and goes on from: the
+    # NVIDIA shader compiler (nvgpucomp64.dll) raises them by the dozen on a normal
+    # run. Only an unhandled one, or an access violation that is not marked
+    # first-chance, is a crash.
+    $crashLines = @(($Log -split "`n") | Where-Object { $_ -match 'panicked at|0xC0000005|access violation|EXCEPTION_ACCESS_VIOLATION' -and $_ -notmatch 'first-chance exception' })
+    if ($crashLines.Count -gt 0) { $v += 'crash' }
     if ($Log -match 'DXGI_ERROR_DEVICE_HUNG|did not answer for') { $v += 'hang' }
     if ($Log -match 'resolution: not patched') { $v += 'resolution-patch-refused' }
     # A refused table is a warning the run lives through (it draws without that
@@ -173,7 +178,9 @@ function Get-Verdict([string]$Log, [int]$ExitCode, [bool]$StillRunning, [bool]$B
     $fatal = @($v | Where-Object { $_ -notlike 'descriptor-slots-short*' })
     if ($BenchClosed -and $fatal.Count -eq 0) { $v = @('closed-by-bench') + $v }
     elseif ($fatal.Count -eq 0 -and $v.Count -eq 0 -and -not $StillRunning) {
-        if ($ExitCode -eq 0) { $v += 'closed-cleanly' } else { $v += ('exit-0x{0:X8}' -f $ExitCode) }
+        if ($ExitCode -eq 0) { $v += 'closed-cleanly' }
+        elseif (-not $Measured) { $v += @('ended-before-measurement', ('exit-0x{0:X8}' -f $ExitCode)) }
+        else { $v += ('exit-0x{0:X8}' -f $ExitCode) }
     }
     return @($v | Select-Object -Unique)
 }
@@ -387,9 +394,14 @@ function New-RunSummary([string]$RunDir, [string]$Profile, [string]$Source, [str
     $meta = Join-Path $RunDir 'meta.json'
     $m = if (Test-Path -LiteralPath $meta) { Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json } else { $null }
     if ($samples -and $samples.GpuUtilMedian -ge 90 -and $frames.Bound -and $frames.Bound -ne 'gpu') { $frames.Bound = 'gpu' }
+    $benchDone = Test-Path -LiteralPath (Join-Path $RunDir 'bench.json')
+    # A hands-free run (the meta carries EZBG_BENCH_SECONDS) that ended without its
+    # bench.json never reached a steady scene: closed early, or the deadline. That is
+    # not a crash, and the verdict says which of the two it was.
+    $benchAsked = [bool]($m -and $m.applied -and $m.applied.PSObject.Properties['EZBG_BENCH_SECONDS'])
     $summary = [pscustomobject]@{
         run = (Split-Path $RunDir -Leaf); source = $Source; profile = $Profile; exe = $Exe; exit_code = $Code; minutes = $Minutes
-        verdict = @(Get-Verdict $logText $Code $false (Test-Path -LiteralPath (Join-Path $RunDir 'bench.json')))
+        verdict = @(Get-Verdict $logText $Code $false $benchDone (-not ($benchAsked -and -not $benchDone)))
         frames = ($frames | Select-Object -Property * -ExcludeProperty Series)
         machine = $samples
         warning_count = $warnLines.Count
