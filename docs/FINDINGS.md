@@ -1569,3 +1569,63 @@ child and arms the switch; it is killed from outside. The armed child ends by it
 to Invoke-Run or Add-DeadManSwitch. The probe that settled the class and size:
 JProbe.cs pattern (SetInformationJobObject by ref and by raw pointer, every class and
 size) is kept in the test's comments in spirit; the test exercises the real function.
+## 2026-11-30 (evening) - vnv v2026.11.30.01: release, re-pin decided
+Release tag v2026.11.30.01 = commit c71899d9e862e1f3b1383f78b7f5cc42a2c2a9cf = main's
+head at 14:12 UTC. 15+ commits past our pin 41adb551; 41 PRs since the 11-29 merge list
+plus the 153 of that list, which was never released on its own. foxhound: v0.8.2
+(7281175, 08:02), already reviewed, nothing to port.
+
+Upstream's own numbers (one PC: RTX 5070, Series X, native 1440p): 15.7 -> 17.5-18.4 fps,
+lowest dips 13-16 instead of 9. Card 11.5-12 GB, commit 32-35 GB. DXR on: 9-10 fps.
+
+Relevant to EZBG's own work today:
+- The new default set is in apps/victory/src/play.rs SETTINGS (c71899d9), i.e. the file
+  `victory play` reads. EZBG runs `victory run`, which does NOT apply it. The set must go
+  into the vn profile by hand, and it overlaps what vn already pins:
+      VICTORY_CARD_ALL=1, UAV_FOLD=1, WAIT_SHARE=1, QUIET_WAITS=1, COMPILE_MEMORY=0,
+      TEXTURE_SOFT_MB=3000, LAZY_COMPARE_MB=64, LAZY_NARROW=1, TABLE_SAME=1,
+      CARD_CPU_FILE=1, UNIFIED_BACK="wc,coherent,cpu-only,unknown", WC_PIECES=2,
+      WC_NO_BACK_PC=1, WC_NO_BACK_MIN_BYTES=1024
+  vn has WC_NO_BACK=1 and WIDE_BACK=1: to be read against UNIFIED_BACK before adding.
+- #3838 copy-back by memory class: the precise form of what CARD_BUFFERS_MB did crudely.
+  The scaling stays; the numbers must be measured again on the new pin.
+- #3762 fused refresh sifting, #2504 pre-snapshotted ahead list (~7900 journal lock
+  acquisitions a frame -> ~48): the refresh path profiled today and closed as "already
+  optimal" was improved upstream. The profile's numbers stand for 41adb551 only.
+- #3896, #3871: the particle light-atlas shaders (rooms at 4-8 fps) now run on NVIDIA.
+- #3874: no grid of white dots in shade.
+- Hardware ray tracing, DXR 1.1 (#3706), VICTORY_HW_RT=1, off by default. With it on
+  every shader write is copied back (UNIFIED_BACK not used). Check against
+  patches\vnv\0002-bvh-feed-skip, which skips the BVH feed passes.
+- SEND_BAR auto-on cost 7-8 % on 16 GB PCs (#3965): off unless set.
+- VICTORY_WINDOWS_BAR_MB=4096 when unset, on 16 GB cards too (#2313).
+- The release notes print two different SHA-256 values for victory.exe (7781... at the
+  top, 0653... at the bottom). EZBG builds from source, so nothing depends on it.
+### foxhound v0.8.2 (c4fc943, 2026-11-30 08:00): one thing vnv does not have
+Read against the vnv release commit c71899d9 by fetching each touched file raw: zero
+mentions of VICTORY_HOST_FLOAT / host_float in any of them. Not in vnv.
+
+foxhound 03ab739 "Shaders on NVIDIA: max/min/med3 and the legacy product in exact host
+forms (VICTORY_HOST_FLOAT)", by its release notes: on NVIDIA the translator wrote
+v_max/v_min/v_med3 (-0 ordered below +0) and v_mul_legacy/v_mac_legacy/v_mad_legacy
+(0 times anything is 0) as four to seven host operations each; now the host's FMax/FMin,
+a min of a max, and a product with one compare. Replays of a night city frame: 8-10 ms
+less GPU work when the card is near its memory limit (as 8 and 12 GB cards are):
+volumetric light 5.0 -> 1.2 ms, tiled lighting 4.1 -> 0.2 ms. On by default; off with
+VICTORY_HOST_FLOAT=0. Changes the translator, so shaders translate once more.
+
+  apps/victory/src/replay.rs 7, victory-gpu/src/host.rs 5, indirect.rs 8,
+  victory-shader/src/emit/lower.rs 39, mod.rs 46, valu_tests.rs 75 lines
+
+Why it matters for EZBG: vnv at 17 fps leaves the card ~50% idle and the CPU submit
+thread is the wall (profiled today, closed as not worth patching). This is GPU time,
+the half of the budget nothing has touched. It is a shader translator change, the
+highest-risk kind: port it only on top of a benched re-pin, as its own patch
+(patches\vnv\0006), with the shaders re-translated and a frame comparison.
+
+Rest of foxhound v0.8.2: water tiles lit, terrain page table reaches the card, GPU
+particle emitters translate, card compare batched (a port FROM vnv), less CPU waiting
+(DIRECT submission overlap, PR #80), DLSS Balanced + steady 30 fps as launcher
+defaults (their "Recommended" tiers: 6-8 GB Series S, 10-12 GB Series X 1440p).
+Known: black patches on some ground and walls, 8 GB cards short of memory, no ray
+tracing. Nothing else to port: vnv has the v0.8 line.
