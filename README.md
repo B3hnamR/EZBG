@@ -1,112 +1,66 @@
 # EZBG
 
-**EZBG Runtime Console** - one reviewed runtime, one machine, one honest frame budget.
+**B3hnam's Edition**
 
-EZBG is a Windows tool that builds and runs the Xbox Series build of *Grand Theft
-Auto VI* on a PC from the files you already own. It does not include or download
-the game. It clones a runtime from a pinned commit, proves the checkout, applies
-EZBG's own NVIDIA tuning, and keeps a receipt of every run.
+[![The EZBG launcher](docs/img/launcher.png)](docs/img/launcher.png)
 
-It is tuned for, and defaults to, this class of machine:
+EZBG is a Windows launcher and toolkit that runs the Xbox Series build of *Grand Theft
+Auto VI* on an NVIDIA PC, from the files you already own. It does not include or download
+the game, and it is not an emulator: it builds a translation layer that turns the Xbox
+calls and the console's AMD shaders into Direct3D 12, then plays the game through it.
 
-| | |
-|---|---|
-| CPU | Ryzen 7 5800X (8C/16T, 32-lane wave) |
-| RAM | 32 GB |
-| GPU | RTX 3080 10 GB |
-| Display | 3440x1440 |
-| OS | Windows 11 |
-
-A smaller NVIDIA card tightens the profile by itself; a larger one relaxes it.
+One window, every setting a click away, and a receipt for every run.
 
 ---
 
-## Where this comes from
+## At a glance
 
-EZBG is not a new compatibility layer. It is a launcher, a tuning set and a
-patch on top of other people's work, all GPL-3.0-or-later. Every project used or
-merged is named here, with its licence and the commit EZBG pins.
+| | |
+|---|---|
+| **The base** | [VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) at `41adb551`, with EZBG's own five patches on top |
+| **Measured on** | Ryzen 7 5800X, 32 GB, RTX 3080 10 GB, 3440x1440 |
+| **Native** | **17 fps** median in the opening room, the card at about half used |
+| **DLSS + FSR 3 frame generation** | 14 fps real, **29 shown** |
+| **Start to play** | `EZBG.cmd`, check the doctor, build, play |
+| **Tests** | the launcher's logic: 251 checks, no window; a hands-free run's dead-man switch |
+| **Licence** | GPL-3.0-or-later |
 
-| Project | Licence | Commit | What EZBG takes |
-|---|---|---|---|
-| [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) | GPL-3.0-or-later | `454ffead` | **The base until 2026-11-30; still built, the `fh` / `fhsafe` profiles.** Tested by its author on an RTX 4070 SUPER: NVIDIA water fixes in the shader translator, reflections stand-in, early depth kept, write-combined copies kept on the card, leave-out list, soft views, frame-rate setting, pipeline book and warm-up. On the 3080: 14 fps median, the card at 98-99% |
-| [amirshaker000/PAG6Port](https://github.com/amirshaker000/PAG6Port) | GPL-3.0-or-later | `22bd90d` | The mouse as the camera (`mouse.rs`, commits 398c81e, 4a20a15, cb04b61; itself from XCL's `kbm.rs`). Merged as EZBG patch `patches/foxhound/0001-mouse-camera.patch` |
-| [rorodev6/victory-nvidia-megafork](https://github.com/rorodev6/victory-nvidia-megafork) | GPL-3.0-or-later | `79f36b3b` | **Second base** (was the base until 2026-11-27). NVIDIA fixes measured at 21.8 fps on an RTX 5070: dynamic-slot pool on capped heaps, Series S interface composition, integer face skinning, video ring fix, ray walks end at the root, NaN scrub, wait-once pipelines, byte-gated title hooks |
-| [trustno1-coder](https://github.com/trustno1-coder) + 8 merged PR authors (Indy2l, jeremygold02, superboynick, LucaruluDev, Filip Michalski, rorodev6, Codex) | GPL-3.0-or-later | merged into the above | the fixes themselves and the Windows 10 Agility setup |
-| [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) | GPL-3.0-or-later | `41adb551` | **The base (default since 2026-11-30), source `vnv`** (its main line, FoxHound v0.8 ports + the community PRs). 17 fps median on the 3080 with the card at about 50%, against foxhound's 14 (docs/FINDINGS.md, "vnv adopted"). Our launcher's Picture / Frame gen / Lighting pages mirror its F1 menu item by item (`crates/victory-gpu/src/host/menu.rs`) and write the same `victory-settings.txt`; the settings precedence is read from its `apps/victory/src/play.rs`; its mouse look and the `vn` profile's switch set are its own, with `VICTORY_CARD_BUFFERS_MB=3072` measured by EZBG |
-| [DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox) | GPL-3.0-or-later | `cf3f6156` | **Second base.** Desktop launcher switches, pareto VRAM residency, `VICTORY_OUTPUT` / `VICTORY_RENDER_SCALE`, renderer ports 1 and 5, upload-ahead, card buffers, the measured NVIDIA rule (asynchronous submission off), TDR/DRED logging, the shader/`warm` machinery |
-| [WASDeKeys/victory-low-end-pc](https://github.com/WASDeKeys/victory-low-end-pc) | GPL-3.0-or-later | `494e574` | Compile-time defaults for the 0x8007000E commit OOM: staging retention capped, commit-aware idle caches, prelude pool. Merged as EZBG patches |
-| [Marvisak/VIctory](https://github.com/Marvisak/VIctory) | GPL-3.0-or-later | `63bcca43` | Origin of the loader, HLE platform, Direct3D 12 back end and shader recompiler |
-| [fxceless/victory-fork](https://github.com/fxceless/victory-fork) | GPL-3.0-or-later | `52ac4ec0` | cool_fox's own base: thin lists, texture read-back, card-side buffer copies, descriptor-slot work |
-| [DexNom/VIctory](https://github.com/DexNom/VIctory) | GPL-3.0-or-later | `64bd58f` | Wave64 lowering, scalar recovery, cube gradients, sparse ranges, DXR work |
-| [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD) | GPL-3.0-or-later | `cd8dfc06` | Ambient stand-in, pipeline workers, constant-buffer bookkeeping, magenta filter, VRAM eviction, keep_shown guard, FSR 4.1.2 (`-Fsr4K`) |
-| [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX) | GPL-3.0-or-later | `126acb35` | Multi-threaded list recording, frame-rate unlock, renderer ports, `PORT_CONSTANTS_ORDER` |
-| [codec-d / CGBJ](https://github.com/DoubleGhosty/cool_fox) | GPL-3.0-or-later | upstream | Pareto residency architecture, 32 GB RAM support |
-| [p1nkman/p1nkman-VI](https://codeberg.org/p1nkman/p1nkman-VI) | GPL-3.0-or-later | `4ee24939` | NVIDIA mid-range integration experience, boat-mission null-read workaround, paired-wave translator, PT-BR panel (alternate source) |
-| [TaynanGT/Vice-Tay](https://github.com/TaynanGT/Vice-Tay) | GPL-3.0-or-later | `cdb1b4df` | Fork with the best public play numbers (21.6 fps median, RTX 4090); alternate source |
-| [PastiiJay/klbf-lab](https://github.com/PastiiJay/klbf-lab) | GPL-3.0-or-later | `0c529ca0` | Prologue-in-control findings, BM-v1 benchmark harness; alternate source |
-| [uiliannn/VItoriaBr](https://github.com/uiliannn/VItoriaBr) | GPL-3.0-or-later | `1361e190` | Table-UAV and descriptor fixes; alternate source |
-| [LooperSalty/AnyXboxX](https://github.com/LooperSalty/AnyXboxX) | GPL-3.0-or-later | `37d46867` | Neptune-line NVIDIA tuning that i95's list rates first for NVIDIA; alternate source |
-| [DesignWithTommy/i95](https://github.com/DesignWithTommy/i95) | GPL-3.0-or-later | `7550829e` | Ideas for job containment, keep-awake and log supervision (own code here) |
-| [stellarr-studio/kelvaroq](https://github.com/stellarr-studio/kelvaroq) | GPL-3.0-or-later | `e062a82e` | Unified-memory research we read for the runbook, not merged |
-| [ivall/xcl](https://github.com/ivall/xcl) | GPL-2.0-only | - | Second route (older, general Xbox layer), not the default |
-| [R0Y00/Xbox2Windows](https://github.com/R0Y00/Xbox2Windows) | MIT | - | Static recompilation research, evaluated only |
-| `brcly/TuxBox` | Apache-2.0 | - | Linux/Proton route, evaluated only |
+A smaller card tightens the profile by itself; a larger one relaxes it.
 
-The full line-by-line review notes that drove these choices are in
-[docs/REVIEW.md](docs/REVIEW.md). The switch-by-switch reference is
-[docs/OPTIONS.md](docs/OPTIONS.md).
+---
 
-Third-party game data is never in this repository: no archives, no `exe`, no
-shaders. Your dump stays where it is and EZBG only reads it.
+## Contents
+
+- [First run, step by step](#first-run-step-by-step)
+- [The launcher](#the-launcher)
+- [Profiles](#profiles)
+- [The HUD](#the-hud)
+- [Runs and receipts](#runs-and-receipts)
+- [Commands](#commands)
+- [What EZBG adds to the base](#what-ezbg-adds-to-the-base)
+- [Troubleshooting](#troubleshooting)
+- [Limits, honestly](#limits-honestly)
+- [Legal](#legal) (sources and credits)
+- [Where this comes from](#where-this-comes-from)
 
 ---
 
 ## What you need
 
-1. Windows 11 x64, an NVIDIA RTX card with Shader Model 6.6 and mesh shaders,
-   a CPU with AVX2.
-2. Your own extracted Xbox Series dump of the game, containing
-   `game_scarlett_master.exe` and every `.rpf` beside it.
-3. Rust (`winget install --id Rustlang.Rustup -e`) and the MSVC build tools
-   ("Desktop development with C++" in the Visual Studio installer).
-4. PowerShell 7 (`winget install Microsoft.PowerShell`).
-5. 33 GB of free commit (RAM plus paging file), 40 GB of disk, and patience for
-   the first shader translation.
+- **A PC** with Windows 11 x64, an NVIDIA RTX card with Shader Model 6.6 and mesh
+  shaders, and a CPU with AVX2. 32 GB of RAM and an RTX 3080 or better is what the
+  default profile is measured on; smaller cards tighten it by themselves.
+- **Your own dump** of the Xbox Series build of the game, extracted: the
+  `game_scarlett_master.exe` and every `.rpf` beside it. EZBG reads it where it is and
+  never moves or ships it.
+- **The build tools**, once: Rust (`winget install --id Rustlang.Rustup -e`), the MSVC
+  build tools ("Desktop development with C++" in the Visual Studio installer) and
+  PowerShell 7 (`winget install Microsoft.PowerShell`).
+- **Room**: 33 GB of free commit (RAM plus paging file; `ezbg fix -Pagefile` arranges
+  most of it), 40 GB of disk, and a little patience for the first shader translation.
 
-## The launcher
-
-Double-click `EZBG.cmd` (PowerShell 7). A window over the same `ezbg` commands:
-
-- **Play**: presets (Console S, Console X, Sharp), console, FPS cap, output size, upscaler
-  (the game's FSR, DLAA, DLSS Quality / Balanced / Performance), AMD FSR 3 frame
-  generation, profile, HUD and mouse camera. It names programs that take CPU or video
-  memory from the game (browsers, Discord, Steam's web helper) before a start.
-- **Picture**: the same console, internal-resolution, DLSS mode, DLSS model and FPS-limit
-  choices the game's F1 menu shows, written to the same `victory-settings.txt` file:
-  change them here or in F1, both agree.
-- **Frame gen**: off to 6x, generation type (DLSS on RTX 40+, AMD FSR 3 on older cards,
-  FSR 4 as a mod), and the third-party MFG Unlocker switch for RTX 20/30.
-- **Lighting**: the game's ray tracing on or off, the light estimate that stands in for it,
-  gray shadow lift and the fog cap.
-- **Speed**: the VIctory-NVIDIA speed switches (early depth, skip big copy-backs, soft
-  views, texture no wait, thin lists), a shader preload button and a shader-cache reset.
-- **Bench**: a hands-free run of 20 s to 10 min with the Play settings.
-- **Runs**: every run's median and low frame rate and verdict; opens its report.
-- **Saves**: the save-folder copies each run keeps; back up now, or restore one (the
-  folder in use is copied aside first).
-- **Tools**: doctor, page file fix, prepare shaders, build, warm pipelines, status, the
-  DLSS + FSR files, DXC 1.8 (Microsoft's shader validator), and the optional MFG Unlocker
-  mod (with a warning, hash checked).
-- **Advanced**: tearing present, the DirectStorage cache, `VICTORY_PORT_CONSTANTS`, letting
-  the F1 file decide console/DLSS/frame-gen for runs, and any extra `NAME=value` switches;
-  open or reset the F1 settings file, restore every launcher default.
-
-Choices are kept in `state\launcher.json`; every button opens a console that runs the
-`ezbg` command shown under Play, so a run made from the launcher is the same as one typed.
-The launcher also keeps `%LOCALAPPDATA%\victory\victory-settings.txt` current - the file
-the game's F1 menu saves and `victory play` reads - so the launcher, the F1 menu and the
-command line never disagree.
+Tell EZBG where things are in `toolkit.json`: the dump folder, and a work folder for the
+sources, caches and runs. Then:
 
 ## First run, step by step
 
@@ -134,6 +88,30 @@ and TDR change take effect.
 Do the first three steps in an **elevated** shell, but launch the game from a
 **normal** one: an elevated process keeps its driver shader cache elsewhere and
 rebuilds it every run.
+
+## The launcher
+
+Double-click `EZBG.cmd` (PowerShell 7). A window over the same `ezbg` commands - ten
+pages, one per thing you would otherwise type:
+
+| Page | What it holds |
+|---|---|
+| **Play** | presets (Console S, Console X, Sharp), console, FPS cap, output size, upscaler (the game's FSR, DLAA, DLSS Quality / Balanced / Performance), frame generation, profile, HUD and mouse camera. It names programs that take CPU or video memory from the game (browsers, Discord, Steam's web helper) before a start. |
+| **Picture** | the console, internal-resolution, DLSS mode, DLSS model and FPS-limit choices the game's F1 menu shows, written to the same `victory-settings.txt`: change them here or in F1, both agree. |
+| **Frame gen** | off to 6x, and the generator: DLSS on RTX 40 and newer, AMD FSR 3 on older cards, FSR 4 as a mod. "Auto" follows the card. The page says which generator will run and why when one cannot. |
+| **Lighting** | the game's ray tracing on or off, the light estimate that stands in for it, gray shadow lift and the fog cap. |
+| **Speed** | the VIctory-NVIDIA speed switches (early depth, skip big copy-backs, soft views, texture no wait, thin lists), a shader preload button and a shader-cache reset. |
+| **Bench** | a hands-free run of 20 s to 10 min with the Play settings. |
+| **Runs** | every run's median and low frame rate and verdict; opens its report. |
+| **Saves** | the save-folder copies each run keeps; back up now, or restore one (the folder in use is copied aside first). |
+| **Tools** | doctor, page file fix, prepare shaders, build, warm pipelines, status, the DLSS + FSR files, DXC 1.8 (Microsoft's shader validator), and the optional MFG Unlocker mod (with a warning, hash checked). |
+| **Advanced** | tearing present, the DirectStorage cache, `VICTORY_PORT_CONSTANTS`, letting the F1 file decide console/DLSS/frame-gen for runs, and any extra `NAME=value` switches; open or reset the F1 settings file, restore every launcher default. |
+
+Choices are kept in `state\launcher.json`; every button opens a console that runs the
+`ezbg` command shown under Play, so a run made from the launcher is the same as one typed.
+The launcher also keeps `%LOCALAPPDATA%\victory\victory-settings.txt` current - the file
+the game's F1 menu saves and `victory play` reads - so the launcher, the F1 menu and the
+command line never disagree.
 
 ## Profiles
 
@@ -279,25 +257,24 @@ the same profile and prints both rows.
 
 ## Commands
 
-```
-ezbg status                 machine, pins, builds, cache, gate summary
-ezbg doctor                 every gate with its exact fix, changes nothing
-ezbg fix -All               apply every safe machine fix (admin)
-ezbg sync [-Source name] [-Latest] [-Clean]
-ezbg build [-Source name] [-Diag]
-ezbg prepare [-Source name] [-Jobs N]
-ezbg warm [-Source name]
-ezbg play [name] [-Profile p] [-Resolution h] [-Scale s] [-Console x|s] [-Adapter a] [-RayTracing] [-Set @{}] [-Dry] [-Force] [-NoHud] [-NoOpen]
-ezbg runs [-Count n]
-ezbg report [-Run name] [-NoOpen]      (last = report)
-ezbg hud [-Detailed]
-ezbg bench a,b [-Profile p]
-ezbg clean [-All]                      (asks before deleting)
-```
+Every command the launcher runs, for a shell:
 
-Sources: `megafork` (default), `cool_fox`, `belobug`, `p1nkman`, `anyxboxx`, `vice_tay`,
-`vitria`, `klbf`. `status` shows the pin every source is on; `-Latest` moves it
-and records the move.
+| Command | What it does |
+|---|---|
+| `ezbg status` | machine, pins, builds, cache, gate summary |
+| `ezbg doctor` | every gate with its exact fix; changes nothing |
+| `ezbg fix -All` | apply every safe machine fix (admin): pagefile, TDR, Defender, power, long paths |
+| `ezbg sync` / `build` / `prepare` / `warm` | clone and verify the pin; build it; translate every shader and build pipelines; warm the pipelines earlier runs used |
+| `ezbg play [name]` | launch. `-Profile p`, `-Console x\|s`, `-Fps n`, `-Set @{NAME=value}`, `-Dry`, `-Seconds n` (a hands-free bench) |
+| `ezbg runs` / `report` | every run's verdict; one run's report (`-NoOpen` to not open the browser) |
+| `ezbg hud` | the HUD alone, over a game already running |
+| `ezbg bench a,b` | two sources, same profile, one after the other |
+| `ezbg get-dxc` | Microsoft's DXC 1.8, the DXIL validator |
+| `ezbg clean` / `clean-shaders` | the caches (`-All`: sources and targets too; asks first); the translated shaders of one source |
+
+Sources: `vnv` (**default**), `foxhound`, `megafork`, `cool_fox`, `belobug`, `p1nkman`,
+`anyxboxx`, `vice_tay`, `vitria`, `klbf`. `status` shows the pin every source is on;
+`sync -Latest` moves it and records the move.
 
 ## What EZBG adds to the base
 
@@ -342,6 +319,45 @@ in a receipt is measured on this machine; nothing is copied from a README.
 This repository contains no game code, assets or executables. You need your own
 copy of the game. EZBG is GPL-3.0-or-later; the runtimes it builds are
 GPL-3.0-or-later upstream. See [LICENSE](LICENSE).
+
+### Where this comes from
+
+EZBG is not a new compatibility layer. It is a launcher, a tuning set and a
+patch on top of other people's work, all GPL-3.0-or-later. Every project used or
+merged is named here, with its licence and the commit EZBG pins.
+
+| Project | Licence | Commit | What EZBG takes |
+|---|---|---|---|
+| [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) | GPL-3.0-or-later | `454ffead` | **The base until 2026-11-30; still built, the `fh` / `fhsafe` profiles.** Tested by its author on an RTX 4070 SUPER: NVIDIA water fixes in the shader translator, reflections stand-in, early depth kept, write-combined copies kept on the card, leave-out list, soft views, frame-rate setting, pipeline book and warm-up. On the 3080: 14 fps median, the card at 98-99% |
+| [amirshaker000/PAG6Port](https://github.com/amirshaker000/PAG6Port) | GPL-3.0-or-later | `22bd90d` | The mouse as the camera (`mouse.rs`, commits 398c81e, 4a20a15, cb04b61; itself from XCL's `kbm.rs`). Merged as EZBG patch `patches/foxhound/0001-mouse-camera.patch` |
+| [rorodev6/victory-nvidia-megafork](https://github.com/rorodev6/victory-nvidia-megafork) | GPL-3.0-or-later | `79f36b3b` | **Second base** (was the base until 2026-11-27). NVIDIA fixes measured at 21.8 fps on an RTX 5070: dynamic-slot pool on capped heaps, Series S interface composition, integer face skinning, video ring fix, ray walks end at the root, NaN scrub, wait-once pipelines, byte-gated title hooks |
+| [trustno1-coder](https://github.com/trustno1-coder) + 8 merged PR authors (Indy2l, jeremygold02, superboynick, LucaruluDev, Filip Michalski, rorodev6, Codex) | GPL-3.0-or-later | merged into the above | the fixes themselves and the Windows 10 Agility setup |
+| [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) | GPL-3.0-or-later | `41adb551` | **The base (default since 2026-11-30), source `vnv`** (its main line, FoxHound v0.8 ports + the community PRs). 17 fps median on the 3080 with the card at about 50%, against foxhound's 14 (docs/FINDINGS.md, "vnv adopted"). Our launcher's Picture / Frame gen / Lighting pages mirror its F1 menu item by item (`crates/victory-gpu/src/host/menu.rs`) and write the same `victory-settings.txt`; the settings precedence is read from its `apps/victory/src/play.rs`; its mouse look and the `vn` profile's switch set are its own; EZBG adds the card-scaled `VICTORY_CARD_BUFFERS_MB` (a third of the memory up to 3072 MB; 8 -> 17 fps on a 10 GB card) and leaves texture room and pipeline workers to its own rules |
+| [DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox) | GPL-3.0-or-later | `cf3f6156` | **Second base.** Desktop launcher switches, pareto VRAM residency, `VICTORY_OUTPUT` / `VICTORY_RENDER_SCALE`, renderer ports 1 and 5, upload-ahead, card buffers, the measured NVIDIA rule (asynchronous submission off), TDR/DRED logging, the shader/`warm` machinery |
+| [WASDeKeys/victory-low-end-pc](https://github.com/WASDeKeys/victory-low-end-pc) | GPL-3.0-or-later | `494e574` | Compile-time defaults for the 0x8007000E commit OOM: staging retention capped, commit-aware idle caches, prelude pool. Merged as EZBG patches |
+| [Marvisak/VIctory](https://github.com/Marvisak/VIctory) | GPL-3.0-or-later | `63bcca43` | Origin of the loader, HLE platform, Direct3D 12 back end and shader recompiler |
+| [fxceless/victory-fork](https://github.com/fxceless/victory-fork) | GPL-3.0-or-later | `52ac4ec0` | cool_fox's own base: thin lists, texture read-back, card-side buffer copies, descriptor-slot work |
+| [DexNom/VIctory](https://github.com/DexNom/VIctory) | GPL-3.0-or-later | `64bd58f` | Wave64 lowering, scalar recovery, cube gradients, sparse ranges, DXR work |
+| [Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD) | GPL-3.0-or-later | `cd8dfc06` | Ambient stand-in, pipeline workers, constant-buffer bookkeeping, magenta filter, VRAM eviction, keep_shown guard, FSR 4.1.2 (`-Fsr4K`) |
+| [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX) | GPL-3.0-or-later | `126acb35` | Multi-threaded list recording, frame-rate unlock, renderer ports, `PORT_CONSTANTS_ORDER` |
+| [codec-d / CGBJ](https://github.com/DoubleGhosty/cool_fox) | GPL-3.0-or-later | upstream | Pareto residency architecture, 32 GB RAM support |
+| [p1nkman/p1nkman-VI](https://codeberg.org/p1nkman/p1nkman-VI) | GPL-3.0-or-later | `4ee24939` | NVIDIA mid-range integration experience, boat-mission null-read workaround, paired-wave translator, PT-BR panel (alternate source) |
+| [TaynanGT/Vice-Tay](https://github.com/TaynanGT/Vice-Tay) | GPL-3.0-or-later | `cdb1b4df` | Fork with the best public play numbers (21.6 fps median, RTX 4090); alternate source |
+| [PastiiJay/klbf-lab](https://github.com/PastiiJay/klbf-lab) | GPL-3.0-or-later | `0c529ca0` | Prologue-in-control findings, BM-v1 benchmark harness; alternate source |
+| [uiliannn/VItoriaBr](https://github.com/uiliannn/VItoriaBr) | GPL-3.0-or-later | `1361e190` | Table-UAV and descriptor fixes; alternate source |
+| [LooperSalty/AnyXboxX](https://github.com/LooperSalty/AnyXboxX) | GPL-3.0-or-later | `37d46867` | Neptune-line NVIDIA tuning that i95's list rates first for NVIDIA; alternate source |
+| [DesignWithTommy/i95](https://github.com/DesignWithTommy/i95) | GPL-3.0-or-later | `7550829e` | Ideas for job containment, keep-awake and log supervision (own code here) |
+| [stellarr-studio/kelvaroq](https://github.com/stellarr-studio/kelvaroq) | GPL-3.0-or-later | `e062a82e` | Unified-memory research we read for the runbook, not merged |
+| [ivall/xcl](https://github.com/ivall/xcl) | GPL-2.0-only | - | Second route (older, general Xbox layer), not the default |
+| [R0Y00/Xbox2Windows](https://github.com/R0Y00/Xbox2Windows) | MIT | - | Static recompilation research, evaluated only |
+| `brcly/TuxBox` | Apache-2.0 | - | Linux/Proton route, evaluated only |
+
+The full line-by-line review notes that drove these choices are in
+[docs/REVIEW.md](docs/REVIEW.md). The switch-by-switch reference is
+[docs/OPTIONS.md](docs/OPTIONS.md).
+
+Third-party game data is never in this repository: no archives, no `exe`, no
+shaders. Your dump stays where it is and EZBG only reads it.
 
 ### Frame-rate unlock (patch `patches/megafork/0003-frame-rate-unlock.patch`)
 

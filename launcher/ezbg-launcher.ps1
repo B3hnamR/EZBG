@@ -1047,6 +1047,9 @@ function Update-Notes {
     # Lighting page
     $ui.noteAmb.Text = if ($S.amb -eq '') { 'No light estimate: rooms and shadows are darker, a little faster.' } else { 'Light for places the game lights with its ray tracing, made without it. Higher is brighter in shade.' }
     $heavy = @(Get-HeavyApps)
+    # EZBG_SHOT_CLEAN=1 with -Shot: the status line as it reads with nothing heavy
+    # running (the README's picture is taken on a working machine).
+    if ($env:EZBG_SHOT_CLEAN -eq '1') { $heavy = @() }
     $ui.warnApps.Text = if ($heavy.Count) { "Running now: $($heavy -join ', '). Close them for more CPU and video memory." } else { '' }
     $ui.cmdLine.Text = 'ezbg ' + ((Get-EzbgArgs $S 'play') -join ' ')
     $ui.presetS.IsChecked = ($S.console -eq 's' -and $S.upscaler -eq 'game' -and $S.framegen -eq 'off' -and $times -eq '0')
