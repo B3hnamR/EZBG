@@ -1062,7 +1062,15 @@ foreach ($g in $groups.Values) { foreach ($n in $g.Values) { $ui[$n].Add_Checked
 $ui.cbProfile.Add_SelectionChanged({ Update-Notes }); $ui.cbRes.Add_SelectionChanged({ Update-Notes })
 foreach ($n in 'swHud', 'swMouse', 'swTear', 'swDs', 'swPort', 'swUseMenu', 'swBvh', 'swMfg') { $ui[$n].Add_Click({ Update-Notes }) }
 
-function Use-Preset([hashtable]$P) { Read-UiSettings; foreach ($k in $P.Keys) { $S[$k] = $P[$k] }; Show-Settings; Update-Notes }
+    # A preset that turns frame generation off writes framegen = 'off'. The multiplier
+    # (fgx) is what the run reads, and on load fgx wins whenever it holds 1-9: so a
+    # preset that wants it off clears the multiplier too, or 2x set earlier stays on.
+    function Use-Preset([hashtable]$P) {
+        Read-UiSettings
+        if ($P.Contains('framegen') -and $P['framegen'] -eq 'off' -and -not $P.Contains('fgx')) { $P = $P.Clone(); $P['fgx'] = '0' }
+        foreach ($k in $P.Keys) { $S[$k] = $P[$k] }
+        Show-Settings; Update-Notes
+    }
 $ui.presetS.Add_Click({ Use-Preset @{ console = 's'; fps = '60'; upscaler = 'game'; framegen = 'off' } })
 $ui.presetX.Add_Click({ Use-Preset @{ console = 'x'; fps = '30'; upscaler = 'game'; framegen = 'off' } })
 $ui.presetSharp.Add_Click({ Use-Preset @{ console = 's'; fps = '60'; upscaler = $(if (Get-StreamlineDir) { 'dlaa' } else { 'game' }); framegen = 'off' } })
@@ -1190,7 +1198,12 @@ $ui.btnRestoreDefaults.Add_Click({
     $r = [Windows.MessageBox]::Show("Put every setting back to the launcher's defaults?`n`nThe F1 settings file is deleted too: the game's own F1 choices are reset. Your game saves are kept.", 'EZBG', 'YesNo', 'Question')
     if ([string]$r -ne 'Yes') { return }
     Reset-MenuSettings
-    $S = Read-Settings  # script scope: back to defaults
+    # Back to defaults, in the table every handler already holds. (An assignment
+    # here would make a copy local to this handler; the others would keep the old one.)
+    $defaults = Read-Settings
+    foreach ($k in @($S.Keys)) { [void]$S.Remove($k) }
+    foreach ($k in $defaults.Keys) { $S[$k] = $defaults[$k] }
+    Save-Settings $S
     Show-Settings; Update-Notes
 })
 $ui.btnPreload.Add_Click({ Read-UiSettings; Save-Settings $S; Start-Ezbg @('play', (Get-ProfileSource $S.profile), '-Profile', $S.profile, '-Preload') })

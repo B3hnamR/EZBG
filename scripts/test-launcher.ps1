@@ -156,6 +156,27 @@ foreach ($x in '0', '2', '3', '6') {
     Check ((($S.framegen -eq 'fsr3') -eq ($x -eq '2'))) "notes: the old test (framegen -eq fsr3) would have been WRONG for x=$x (true only at 2)"
 }
 
+'=== presets: one that turns frame generation off also clears the multiplier (audit L1)'
+# The whole Use-Preset body, lifted from the launcher and run as a function with a
+# script-scope $S, the way the window runs it. (Lifting only the `if` line would lose
+# the clone it makes: the line rebinds the function's own parameter.)
+$fnStart = -1
+$lines = $launcherText -split "`n"
+for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*function Use-Preset\(') { $fnStart = $i; break } }
+if ($fnStart -lt 0) { throw 'launcher: Use-Preset was not found' }
+$fnLines = @(); for ($i = $fnStart; $i -lt $lines.Count; $i++) { $fnLines += $lines[$i].Trim(); if ($lines[$i] -match '^\s*}\s*$' -and $i -gt $fnStart) { break } }
+function Read-UiSettings { }
+function Show-Settings { }
+function Update-Notes { }
+Invoke-Expression (($fnLines) -join "`n")
+foreach ($case in @(@{ p = @{ framegen = 'off' }; want = '0' }, @{ p = @{ framegen = 'off'; fgx = '4' }; want = '4' }, @{ p = @{ framegen = 'fsr3' }; want = '9' }, @{ p = @{ console = 'x' }; want = '9' })) {
+    $script:S = [ordered]@{ fgx = '9' }
+    $P = [hashtable]@{}; foreach ($k in $case.p.Keys) { $P[$k] = $case.p[$k] }
+    Use-Preset $P
+    Check ($script:S['fgx'] -eq $case.want) ("preset {0}: fgx -> '{1}' (got '$($script:S['fgx'])')" -f (($case.p.Keys | Sort-Object | ForEach-Object { "$_=$($case.p[$_])" }) -join ','), $case.want)
+}
+Remove-Item Function:Read-UiSettings, Function:Show-Settings, Function:Update-Notes, Function:Use-Preset -ErrorAction SilentlyContinue
+
 '=== end to end: launcher choices -> -Set -> ezbg profile vn -> the game environment'
 # (Set-ProfileEnvironment is lib\Profiles.ps1's, the exact path ezbg.ps1 play takes. It
 # reads the branding for the window caption; the launcher's functions were evaluated in a

@@ -51,9 +51,9 @@ function Invoke-Sync([string]$Name, [switch]$Latest, [switch]$Clean) {
     }
 
     Write-Log 'fetching' 'head'
-    $null = Get-Git $dir @('fetch', '--all', '--prune', '--tags', '--force')
-    $fetchCode = (Get-Git $dir @('fetch', '--all', '--prune', '--force')).Code
-    if ($fetchCode -ne 0) { Write-Log 'fetch failed; continuing with what is on disk' 'warn' }
+    # One fetch, with its exit code kept: the same fetch ran twice per repo.
+    $fetch = Get-Git $dir @('fetch', '--all', '--prune', '--tags', '--force')
+    if ($fetch.Code -ne 0) { Write-Log 'fetch failed; continuing with what is on disk' 'warn' }
 
     $pin = $cfg.pin
     if ($Latest) {
@@ -102,8 +102,17 @@ function Assert-Pin([string]$Name) {
     if ($head -ne $cfg.pin) {
         throw "$Name is at $head but the reviewed pin is $($cfg.pin); run: ezbg sync $Name (or -Latest to move the pin)"
     }
+    # A moved HEAD is refused above. A dirty tree (uncommitted local changes) is warned
+    # about and the build goes on: EZBG's own patches are applied to this tree by
+    # `build`, so dirty is its normal state between a build and the next sync. The
+    # warning names the files so an unknown change is seen.
     $dirty = (Get-Git $dir @('status', '--porcelain')).Text
-    if ($dirty) { Write-Log ("$Name has local changes: " + (($dirty -split "`n") | Select-Object -First 3) -join '; ') 'warn' }
+    if ($dirty) {
+        $lines = @(($dirty -split "`n") | Where-Object { $_.Trim() })
+        $shown = ($lines | Select-Object -First 3) -join '; '
+        if ($lines.Count -gt 3) { $shown += "; and $($lines.Count - 3) more" }
+        Write-Log ('{0} has local changes ({1}): {2}' -f $Name, $lines.Count, $shown) 'warn'
+    }
     return $head
 }
 
