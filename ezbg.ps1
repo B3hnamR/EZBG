@@ -421,10 +421,16 @@ function Invoke-CleanTool([switch]$Everything) {
     }
     if ($Everything) {
         $targets = @($cache, (Get-Path2 'cargo_target'), (Get-Path2 'src'))
-        Write-Log ("this deletes: {0} and EZBG state (runs are kept)" -f ($targets -join ', ')) 'warn'
+        Write-Log ("this deletes: {0} and EZBG state (builds, the pin receipts and runs are kept)" -f ($targets -join ', ')) 'warn'
         if (-not (Confirm-Do 'Delete them?')) { Write-Log 'nothing deleted' 'info'; return }
         foreach ($t in $targets) { Remove-Item -LiteralPath $t -Recurse -Force -ErrorAction SilentlyContinue }
-        foreach ($f in Get-ChildItem (Join-Path $root 'state') -ErrorAction SilentlyContinue) { if ($f.Name -ne 'builds' -and $f.FullName -ne $script:LogFile) { Remove-Item $f.FullName -Force -Recurse } }
+        # state\builds (the built exes and their receipts) and state\pins (the reviewed
+        # pin receipts, tracked by git) stay: losing either is not what "clean" means.
+        foreach ($f in Get-ChildItem (Join-Path $root 'state') -ErrorAction SilentlyContinue) {
+            if ($f.Name -in 'builds', 'pins') { continue }
+            if ($f.FullName -eq $script:LogFile) { continue }
+            Remove-Item $f.FullName -Force -Recurse -ErrorAction SilentlyContinue
+        }
         Write-Log 'sources, caches, target dirs and state removed' 'warn'
     } else {
         Write-Log 'run "ezbg clean -All" to remove sources, caches and target dirs' 'info'

@@ -355,7 +355,8 @@ function Get-Anchor {
 
 function Set-Layout {
     $w = 396
-    $h = if ($wide) { 418 } else { 316 }
+    # narrow: the LIMIT block takes two lines under the pipeline graph, 20 px more
+    $h = if ($wide) { 418 } else { 336 }
     $a = Get-Anchor
     if (-not $a) {
         if ($form.Visible -and $script:Shown) { $form.Visible = $false; $script:hiddenByGame = $true }
@@ -556,7 +557,11 @@ $form.Add_Paint({
         $fgOn = ($null -ne $S.FgFps -and $S.FgFps -gt 0)
         $onCap = ($S.Fps -ge 59.0) -or ([math]::Abs($S.Fps - 30) -le 0.6)
         $making = [int]$S.Making
-        if ($making -gt 0) {
+        # Compiling outranks the rest only when it is enough to matter: a handful of
+        # pipelines being remade is the normal state of a CPU-bound frame, and the
+        # runtime's own panel treats any count as the limit. 20 is the HUD's existing
+        # threshold for the amber "compiling" state.
+        if ($making -ge 20) {
             $verdict = '{0:N0} pipelines still compiling' -f $making; $help = 'stutter and missing objects clear by themselves'; $vc = $B.Warn
         } elseif ($onCap) {
             $verdict = 'at the frame rate cap'; $help = 'raise the cap on the Play page'; $vc = $B.Dim
@@ -566,7 +571,7 @@ $form.Add_Paint({
         } else {
             $idle = [math]::Max(0.0, $ms - $gpuMs)
             $verdict = ('CPU bound  the GPU waits {0:N0} of {1:N0} ms' -f $idle, $ms)
-            $help = if ($fgOn) { 'lower graphics will not help' } else { 'frame generation, or close background apps; lower graphics will not help' }; $vc = $C.Cpu
+            $help = if ($fgOn) { 'lower graphics will not help' } else { 'frame generation, or close background apps; lower graphics will not help' }; $vc = $B.Cpu
         }
         $g.DrawString('LIMIT', $F.SmallB, $B.Dim, $pad, ($qy + $qh + 5))
         $g.DrawString($verdict, $F.Num, $vc, ($pad + 46), ($qy + $qh + 4))

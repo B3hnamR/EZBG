@@ -97,8 +97,12 @@ function Test-Gates {
     if ($null -ne $tdrLevel -and $tdrLevel -ne 3) {
         $gates += New-Gate 'tdr-level' 'TDR level' 'warn' ("{0} (freeze or bugcheck instead of recovery)" -f $tdrLevel) 'ezbg fix -Tdr'
     }
+    # A TDR delay under the threshold is a stop, not a warning: at the Windows default
+    # of 2 s the first long shader compile or first scene transition ends the run with
+    # a device-lost, which is exactly what this gate exists to prevent. The fix is one
+    # command (ezbg fix -Tdr, admin).
     if ($null -eq $tdrDelay -or $tdrDelay -lt [int]$t.thresholds.tdr_delay_min) {
-        $gates += New-Gate 'tdr-delay' 'TDR delay' 'warn' ("{0} s (want {1} s)" -f ($tdrDelay ?? 'default 2'), $t.thresholds.tdr_delay_min) 'ezbg fix -Tdr (needs admin)'
+        $gates += New-Gate 'tdr-delay' 'TDR delay' 'bad' ("{0} s (want {1} s)" -f ($tdrDelay ?? 'default 2'), $t.thresholds.tdr_delay_min) 'ezbg fix -Tdr (needs admin)'
     } else {
         $gates += New-Gate 'tdr-delay' 'TDR delay' 'ok' ("{0} s" -f $tdrDelay) $null
     }

@@ -1091,8 +1091,23 @@ function Update-Runs {
         $sum = Join-Path $d.FullName 'summary.json'
         if (-not (Test-Path -LiteralPath $sum)) { continue }
         try { $j = Get-Content -LiteralPath $sum -Raw | ConvertFrom-Json } catch { continue }
+        # A run that ended before it measured anything (a crash at start, a run closed
+        # early) has a summary with no numbers, or no frames block at all: read it as
+        # "none" instead of throwing. Under Set-StrictMode a missing property is an
+        # error, so each level is looked up by name.
+        $median = $null; $low = $null
+        # (a block can be present and null: the value is tested, not only the property)
+        $framesProp = $j.PSObject.Properties['frames']
+        $frames = if ($null -ne $framesProp) { $framesProp.Value } else { $null }
+        if ($frames) {
+            $fpsProp = $frames.PSObject.Properties['Fps']
+            if ($null -ne $fpsProp -and $fpsProp.Value) {
+                $m = $fpsProp.Value.PSObject.Properties['Median']; if ($null -ne $m) { $median = $m.Value }
+                $p = $fpsProp.Value.PSObject.Properties['P10']; if ($null -ne $p) { $low = $p.Value }
+            }
+        }
         [void]$ui.lvRuns.Items.Add([pscustomobject]@{
-            Run = $d.Name; Profile = $j.profile; Median = $j.frames.FpsMedian; Low = $j.frames.FpsP10
+            Run = $d.Name; Profile = $j.profile; Median = $(if ($null -ne $median) { $median } else { '-' }); Low = $(if ($null -ne $low) { $low } else { '-' })
             Minutes = $j.minutes; Verdict = (@($j.verdict) -join ', '); Path = $d.FullName })
     }
 }
