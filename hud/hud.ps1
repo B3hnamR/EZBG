@@ -355,7 +355,7 @@ function Get-Anchor {
 
 function Set-Layout {
     $w = 396
-    $h = if ($wide) { 400 } else { 298 }
+    $h = if ($wide) { 418 } else { 316 }
     $a = Get-Anchor
     if (-not $a) {
         if ($form.Visible -and $script:Shown) { $form.Visible = $false; $script:hiddenByGame = $true }
@@ -543,6 +543,35 @@ $form.Add_Paint({
             $pen = [Drawing.Pen]::new($ser[2], 1.5); $g.DrawLines($pen, $pts.ToArray()); $pen.Dispose()
         }
         $g.DrawString(('max {0:N0}' -f $eMax), $F.Small, $B.Dim, ($qx + $qw - 2), $qy, $fmtRight)
+    }
+
+    # what holds the frame rate back, one line: the same rule the runtime's own
+    # explainer (F2, panel.rs advice) follows, read from the numbers above. The first
+    # cause that applies wins: compiling, then the frame rate cap, then a full GPU,
+    # then the CPU; video memory is said beside any of them. Written for this HUD,
+    # with the runtime's panel switched off by the launcher (VICTORY_ADVISOR_FIRST=0).
+    if (-not $wide -and $null -ne $S.Making -and $null -ne $S.GpuMs -and $S.RepMs -gt 0 -and ((Get-Date) - $S.CapAt).TotalSeconds -le 6) {
+        $ms = [double]$S.RepMs; $gpuMs = [double]$S.GpuMs
+        $gpuFull = ($gpuMs -ge $ms * 0.85)
+        $fgOn = ($null -ne $S.FgFps -and $S.FgFps -gt 0)
+        $onCap = ($S.Fps -ge 59.0) -or ([math]::Abs($S.Fps - 30) -le 0.6)
+        $making = [int]$S.Making
+        if ($making -gt 0) {
+            $verdict = '{0:N0} pipelines still compiling' -f $making; $help = 'stutter and missing objects clear by themselves'; $vc = $B.Warn
+        } elseif ($onCap) {
+            $verdict = 'at the frame rate cap'; $help = 'raise the cap on the Play page'; $vc = $B.Dim
+        } elseif ($gpuFull) {
+            $verdict = ('GPU full  {0:N0} of {1:N0} ms' -f $gpuMs, $ms)
+            $help = if ($fgOn) { 'a lower DLSS mode' } else { 'DLSS Balanced or Performance, or frame generation' }; $vc = $B.Gpu
+        } else {
+            $idle = [math]::Max(0.0, $ms - $gpuMs)
+            $verdict = ('CPU bound  the GPU waits {0:N0} of {1:N0} ms' -f $idle, $ms)
+            $help = if ($fgOn) { 'lower graphics will not help' } else { 'frame generation, or close background apps; lower graphics will not help' }; $vc = $C.Cpu
+        }
+        $g.DrawString('LIMIT', $F.SmallB, $B.Dim, $pad, ($qy + $qh + 5))
+        $g.DrawString($verdict, $F.Num, $vc, ($pad + 46), ($qy + $qh + 4))
+        if ($S.VramMax -gt 0 -and $S.Vram -ge $S.VramMax * 0.97) { $g.DrawString('video memory full', $F.Small, $B.Bad, ($pad + 46), ($qy + $qh + 19)); $g.DrawString($help, $F.Small, $B.Dim, ($pad + 150), ($qy + $qh + 19)) }
+        else { $g.DrawString($help, $F.Small, $B.Dim, ($pad + 46), ($qy + $qh + 19)) }
     }
 
     # footer: log health and session time

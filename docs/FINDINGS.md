@@ -1691,3 +1691,44 @@ holding lanes elsewhere read as data. Whether the old pin had the same 196 was n
 Pipelines are made on first use; `ezbg warm` builds the used ones after a run. No run of
 this build yet: its first bench against the 17 fps baseline (run 20261130-070849-vn)
 waits for the user.
+## 2026-11-30 - First run of the re-pin: 11-13 fps, memory spilling (run 20261130-201310-vn, no verdict)
+vnv c71899d9 with patches 0001-0007, vn profile with the release default set. The run
+reached the room but never held 60 s: the compiler went busy twice and the bench restarted
+its warm-up. Closed by the user at ~9 min. No summary.json, so no measured median.
+HUD at the time: 13 fps, 75 ms, "CPU-bound: runtime prep", OUT OF MEMORY.
+Last frame lines: 10.3-10.9 fps, 92-100 ms/frame, preparing 38-50 ms (copies 20-26 ms,
+57-70 MB), copying back 8.7-9.5 ms for 0.2 MB, 6,200-7,400 draws/frame, ~570 missing.
+
+The old pin's baseline is 17 fps (run 20261130-070849-vn). Upstream claims 15.7 -> 17.5-18.4
+on a 5070 (Series X, native 1440p, 12 GB). On this 10 GB card the new default set is slower.
+
+Memory, from vnv's own lines:
+  memory now: committed 28.4 GB, the card's own 5808 MB of a 9285 MB budget,
+              the PC's shared with the card 4477 MB in use
+  residency: host memory pressure: physical_free_mib=3036, available_commit_mib=62260,
+              buffer_mirror_span_mib=1809, game_filled_gpu_texture_mib=1366
+  card buffer limits: max 3072 MB (ours, in force); host copies in the card's memory:
+              3555 copies, 1801 MB
+So commit was plentiful (62 GB); physical RAM was short (3 GB free). The card is half
+empty (5.8 of 9.3 GB) while 4.5 GB sits in shared memory.
+
+Cause, read from the code and these lines (not yet confirmed by a run):
+VICTORY_CARD_ALL=1 (one of the release defaults carried into vn) gives EVERY title
+buffer's copy a device-local side "however small" (shadow.rs:593). Each such copy has a
+mirror in system memory (its "before" twin; shadow.rs card_limits: "a copy shaders write
+takes its size twice"). With 3,555 copies that is buffer_mirror_span 1809 MB of system
+memory the card reads through shared memory, and the mirrors are what spilled. On the
+5070 with 12 GB the same set is upstream's fast path; on 10 GB it costs more than it saves.
+Also seen: 10x "host pipeline not made: D3D12 returned E_OUTOFMEMORY" (the driver out of
+room while ~2,000 pipelines were being made on a first run), and 13x "a texture picked by
+index changed after its upload". Neither is proven to be new to this pin.
+Not the cause: TEXTURE_SOFT_MB=3000 (the texture copies were 1.4 GB, commit was fine).
+
+What the new set did take: CARD_ALL=1, UNIFIED_BACK kept=unknown,wc,coherent,cpu-only,
+LAZY_COMPARE_MB 64, VICTORY_BVH_FEED_SKIP working, card buffers max 3072.
+HW_RT not named in the log (off).
+
+Next, when runs are allowed again: the same bench with VICTORY_CARD_ALL=0 (and the rest of
+the set kept), after `ezbg warm vnv` so the compiler is idle. If that restores ~17 fps
+and the shared use drops, CARD_ALL=1 goes out of vn for cards of 10 GB and under, or
+out of vn with a note. Until then vn has a known-slow default on this card.
