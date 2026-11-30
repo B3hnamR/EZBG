@@ -14,7 +14,9 @@ function Get-SourceDir([string]$Name) {
 }
 
 function Get-PinFile([string]$Name) {
-    return Join-Path (Join-Path $script:ToolRoot 'state') ("pin-{0}.json" -f $Name)
+    # One place for a source's pin receipt, tracked by git: state\pins\<name>.json.
+    # `ezbg status` reads it and says when the pin was last verified against the tree.
+    return Join-Path (Join-Path (Join-Path $script:ToolRoot 'state') 'pins') ("{0}.json" -f $Name)
 }
 
 function Get-Pin([string]$Name) {

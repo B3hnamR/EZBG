@@ -131,6 +131,7 @@ function Show-Status {
 
     Write-Head 'sources'
     $t = Get-Toolkit
+    $pinsDir = Join-Path (Join-Path $root 'state') 'pins'
     foreach ($name in $t.sources.PSObject.Properties.Name) {
         $cfg = $t.sources.$name
         $dir = Get-SourceDir $name
@@ -138,8 +139,20 @@ function Show-Status {
             $head = (Get-Git $dir @('rev-parse', 'HEAD')).Text
             if ($head -eq $cfg.pin) { "at pin $((Get-Git $dir @('rev-parse', '--short', 'HEAD')).Text)" } else { "MISMATCH at $($head.Substring(0, [math]::Min(7, $head.Length))) vs pin $($cfg.pin.Substring(0, 7))" }
         } else { 'not synced' }
-        $line = '{0,-10} {1,-30} {2}' -f $name, $state, $cfg.role
-        Write-Log $line $(if ($state -like 'MISMATCH*') { 'warn' } else { 'info' })
+        # The pin receipt (state\pins\<name>.json, written when sync verified the tree
+        # against origin): when that was, and whether it is still about this pin. Only
+        # for a tree that is there: an unsynced source has no tree to have verified.
+        $receipt = Get-PinFile $name
+        if (Test-RepoPresent $name) {
+            if (Test-Path -LiteralPath $receipt) {
+                try { $r = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json } catch { $r = $null }
+                if ($r -and $r.pin -eq $cfg.pin -and $r.head -eq $head) { $state += '  verified {0:yyyy-MM-dd HH:mm}' -f ([datetime]$r.verified_at).ToLocalTime() }
+                elseif ($r) { $state += "  receipt is for pin $(([string]$r.pin).Substring(0, 7)): run ezbg sync $name" }
+                else { $state += "  receipt unreadable: run ezbg sync $name" }
+            } else { $state += "  no receipt: run ezbg sync $name" }
+        }
+        $line = '{0,-10} {1,-70} {2}' -f $name, $state, $cfg.role
+        Write-Log $line $(if ($state -like 'MISMATCH*' -or $state -like '*receipt is for*' -or $state -like '*unreadable*') { 'warn' } else { 'info' })
     }
 
     Write-Head 'builds'

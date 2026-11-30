@@ -1732,3 +1732,27 @@ Next, when runs are allowed again: the same bench with VICTORY_CARD_ALL=0 (and t
 the set kept), after `ezbg warm vnv` so the compiler is idle. If that restores ~17 fps
 and the shared use drops, CARD_ALL=1 goes out of vn for cards of 10 GB and under, or
 out of vn with a note. Until then vn has a known-slow default on this card.
+## 2026-11-30 - The audit (docs\AUDIT-2026-11-30.md) and what was done with it
+Read in full; every high and medium finding checked against the code before fixing.
+Note on the history: commit 3b176d1 carries the subject of the commit before it
+("Fixes from the 2026-11-30 audit: H1, H2, M1, M3, M5a"). Its content is the doc-drift
+fixes (M4, M5b/c) for README.md and docs\OPTIONS.md. Not amended: that needs a
+force-push.
+
+Fixed and pushed:
+  H1  Runs page threw on every run (frames.FpsMedian -> frames.Fps.Median). One
+      summary here (the run that crashed at start) has frames present and null, so
+      each level is read by name; a run without numbers shows a dash.
+  H2  HUD's LIMIT block: the CPU branch passed a Color as a brush ($C.Cpu -> $B.Cpu),
+      an exception on every paint in the state a normal run sits in.
+  M1  clean -All deleted state\pins (tracked). Kept now; the warning says so.
+  M3  Narrow HUD 20 px short for the LIMIT block. 316 -> 336. Also "compiling" is the
+      verdict only from 20 being made (the HUD's amber threshold).
+  M5a TDR delay under the threshold is 'bad', was 'warn'. This machine: 60 s, ok.
+  M4, M5b/c  README and OPTIONS corrected (pin verifier, preflight, default_source,
+      VRAM a warning, TDR a stop, max and mf pins, auto tuning's order and numbers).
+
+Found while doing M4: every generic profile pins VICTORY_CARD_BUFFERS_MB=512 (safe,
+balanced, max, rt, diag), the mf family 1024, handheld 256. The card-scaled value
+from this afternoon therefore reaches only vn. Left as is (never measured on this
+card for those sources) and documented in OPTIONS.md with the -Set to try it.
