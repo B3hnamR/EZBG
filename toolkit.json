@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "note": "Pins are commits reviewed on 2026-11-26 (megafork re-reviewed 2026-11-27 at 79f36b3: scripts-only change, THIN=0 on NVIDIA). `ezbg sync -Latest` re-resolves them from origin and rewrites this file; `ezbg sync` always checks out the pin below and verifies it.",
+  "paths": {
+    "work": "D:\\ABDM\\GTA6\\Work",
+    "src": "D:\\ABDM\\GTA6\\Work\\src",
+    "cache": "D:\\ABDM\\GTA6\\Work\\cache",
+    "data": "D:\\ABDM\\GTA6\\Work\\data",
+    "runs": "D:\\ABDM\\GTA6\\Work\\runs",
+    "cargo_target": "D:\\g6t",
+    "game_dir": "D:\\ABDM\\GTA6",
+    "save_seed": "D:\\ABDM\\GTA6\\saves"
+  },
+  "default_source": "vnv",
+  "build": {
+    "optimize": "off",
+    "note": "native = fat LTO + 1 codegen unit + target-cpu=native (this PC only); lto = the same without native (portable, for sharing); off = the source's own settings"
+  },
+  "thresholds": {
+    "vram_free_mib_min": 8600,
+    "commit_free_gib_min": 33,
+    "disk_free_gib_min": 40,
+    "driver_min": "566.36",
+    "tdr_delay_min": 30,
+    "pagefile_d_gib_min": 32
+  },
+  "sources": {
+    "cool_fox": {
+      "url": "https://github.com/DoubleGhosty/cool_fox",
+      "pin": "cf3f6156368c3cb4f79f04c8ba542978568cd200",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "primary",
+      "why": "Unified NVIDIA/AMD continuation of the highest-ranked fork: pareto VRAM residency, forced-resolution and render-scale control, renderer ports 1/5, upload-ahead, measured NVIDIA defaults (THIN/JOIN_PARTS off)."
+    },
+    "belobug": {
+      "url": "https://github.com/Belobug/VIctory-Belobug-AMD",
+      "pin": "cd8dfc06ace7ccb91a19431e74bc2d0de2a10145",
+      "branch": "rx9070xt",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "secondary",
+      "why": "Top AMD fork: magenta-filter fix, VRAM eviction, keep_shown guard, lock-free compiler VEH, FSR 4.1.2 (-Fsr4K). A/B candidate."
+    },
+    "p1nkman": {
+      "url": "https://codeberg.org/p1nkman/p1nkman-VI",
+      "pin": "4ee249390802ea8fe953822f8e13889e434e28b6",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "secondary",
+      "why": "NVIDIA mid-range integration build: boat-mission null-read workaround, turbo preset, paired wave64 translator, PT-BR panel."
+    },
+    "anyxboxx": {
+      "url": "https://github.com/LooperSalty/AnyXboxX",
+      "pin": "37d4686711bbb04c2cc3825f3f13bbff7c140fb0",
+      "branch": "main",
+      "exe": "target/release/anyxboxx.exe",
+      "diag_exe": "target/diag/anyxboxx.exe",
+      "package": "anyxboxx",
+      "family": "victory",
+      "role": "secondary",
+      "why": "i95's list: ~14 fps in world on an RTX 4070 SUPER and recommended to try first on NVIDIA."
+    },
+    "vice_tay": {
+      "url": "https://github.com/TaynanGT/Vice-Tay",
+      "pin": "cdb1b4df4e8d32f0f16f1c23669a096bd907b227",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "secondary",
+      "why": "Tracker leader: 21.6 fps median boat test and 70 minutes by hand on an RTX 4090."
+    },
+    "vitria": {
+      "url": "https://github.com/uiliannn/VItoriaBr",
+      "pin": "1361e190b7f46df996f00ea1b540ecf66785127f",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "secondary",
+      "why": "Measured on an RTX 5060 Ti; table-UAV and descriptor fixes."
+    },
+    "klbf": {
+      "url": "https://github.com/PastiiJay/klbf-lab",
+      "pin": "0c529ca05c68e3d8a77f2a66143cb43b6b90e225",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "secondary",
+      "why": "Player-in-control through the prologue (5.7-7.3 fps, RX 9070 XT); benchmark harness BM-v1."
+    },
+    "megafork": {
+      "url": "https://github.com/rorodev6/victory-nvidia-megafork",
+      "pin": "79f36b3bb93c981fe9e90db4cb6ff011cb3e3faa",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "primary-nvidia",
+      "requires_diag": true,
+      "skip_list": "scripts/rt_off_hashes.txt",
+      "leave_out": [
+        "02384a60fda6f2d0",
+        "731a39171b568298"
+      ],
+      "why": "NVIDIA megafork measured at 18-22 fps on an RTX 5070 (Series S, half scale): dynamic slot pool raised on capped heaps, interface-plane compose, BVH miss, integer face skinning, video ring fix, NaN scrub, wait-once pipelines. Needs the diag build for its skip list."
+    },
+    "foxhound": {
+      "url": "https://github.com/readmet3xt-lab/foxhound",
+      "pin": "454ffead768aaf2fedab7e51f641523ce6f8a440",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "candidate-nvidia",
+      "why": "NVIDIA fork tested on an RTX 4070 SUPER: leave-out list (decal defrag, heat haze), early depth kept, reflections stand-in (VICTORY_AMBIENT_SPECULAR), write-combined copies kept on the card, soft views (no cutscene freezes), DLSS via Streamline (optional). Profile fh."
+    },
+    "vnv": {
+      "url": "https://github.com/trustno1-coder/VIctory-NVIDIA",
+      "pin": "41adb55167fa778fcaa5dc36fa18a1fa8dacd657",
+      "branch": "main",
+      "exe": "target/release/victory.exe",
+      "diag_exe": "target/diag/victory.exe",
+      "package": "victory",
+      "family": "victory",
+      "role": "candidate-nvidia",
+      "why": "trustno1-coder/VIctory-NVIDIA main: foxhound plus FoxHound v0.8 ports, 485+ merged community PRs (PORT_CBV, thread ticket, tearing, FSR 3 and DLSS frame generation, slot fixes). Pin moved 2026-11-29 55d06914 -> 41adb551 (38 commits): render-target aliasing off (block artifacts), foliage wave64 folding fix, tree-flashing memory fixes, 393,216 descriptor slots, write-watch and small-copy speedups on the submit path. EZBG carries only its own patches on top (patches/vnv). Profile vn."
+    }
+  }
+}
