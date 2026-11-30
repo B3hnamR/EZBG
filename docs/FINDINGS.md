@@ -1629,3 +1629,39 @@ particle emitters translate, card compare batched (a port FROM vnv), less CPU wa
 defaults (their "Recommended" tiers: 6-8 GB Series S, 10-12 GB Series X 1440p).
 Known: black patches on some ground and walls, 8 GB cards short of memory, no ray
 tracing. Nothing else to port: vnv has the v0.8 line.
+### 2026-11-30 - What foxhound v0.8.2 has that vnv c71899d9 does not (verified in the trees)
+scripts\feature-check.ps1 searches a tree by switch and phrase; every "no" below was
+then read in foxhound's commit and checked in vnv by symbol and by shader digest.
+
+IN vnv already (by substance, whatever the name): card compare batched
+(VICTORY_CARD_BATCH), the bitset join of card pieces, FSR 3 with SDK 2.3.0's DLLs,
+every water tile lit, the terrain page table, and every item of vnv's own release.
+
+NOT in vnv:
+1. 03ab739 VICTORY_HOST_FLOAT. The translator's max/min/med3 and legacy product in the
+   host's own forms. foxhound: 8-10 ms less GPU work a frame near the memory limit
+   (volumetric light 5.0 -> 1.2 ms, tiled lighting 4.1 -> 0.2 ms). 180 lines in 6 files
+   (emit/lower.rs 39, emit/mod.rs 46, valu_tests.rs 75, host.rs 5, indirect.rs 8,
+   replay.rs 7). Changes the translator: shaders translate once more. The one GPU-time
+   fix; EZBG is CPU-bound with the card at ~50 %, so it raises the ceiling, not today's fps.
+2. 4ec928a, one of four GPU particle emitters. foxhound widens GpuParticleEmit
+   CS_Emit_Dynamic_Model_Skinned (ae0deeafe219c15c), _AttachMesh_Skinned (5e3dd99e0f067aee),
+   _EdgeHashGrid (57f1b81de55c2842) and _AttachMesh (407eca669212d400). vnv has the first
+   three (crates/victory-shader/src/emit/mod.rs) and not the fourth: one program still
+   refused on a 32-lane host and its dispatches dropped every frame. ~10 lines in mod.rs.
+3. dd8c48a watch::guard_ahead: a submission guards the view memory its refreshes touch
+   in one go (was one guard per refresh: ~156 guards, 20 ms guarding + 5 ms publishing a
+   frame on their RTX 4070 / 5600X, all threads summed). foxhound says it was ported FROM
+   vnN a6567e07, but that commit is not on vnv's GitHub (422), and guard_ahead is in no
+   vnv file: it lives in foxhound only. 154 lines in watch.rs (130), host.rs (19),
+   shadow.rs (5). A submitting-thread fix, the thread that is EZBG's wall: worth a bench.
+4. e659ba8: wide_threads() asks Windows (available_parallelism) on every call when
+   VICTORY_WIDE_THREADS is unset (shadow.rs:2696 in vnv): 0.6 % of the submitting thread
+   in foxhound's measurement. ~18 lines, the env read is already cached in vnv; the
+   parallelism read is not. Trivial and safe.
+
+Not foxhound's and not needed: its launcher tiers (our profile scales by card), its
+"steady 30 fps" default (a choice), DLSS Balanced default (ours is the game's FSR).
+
+Order if ported: 4 and 2 are small and safe. 3 is the one to measure. 1 is the prize
+and the risk, on its own, with the shaders re-translated and a frame comparison.
