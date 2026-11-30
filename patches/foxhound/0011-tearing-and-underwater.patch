@@ -1,0 +1,177 @@
+EZBG patch 0011: tearing present (VICTORY_TEARING, our code after VIctory-NVIDIA 8fc2254; off under frame generation) and the underwater shader's second try without loop waves (VIctory-NVIDIA 8fc2254, GPL-3.0).
+
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+index a40c850..586a9f1 100644
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -9265,6 +9265,36 @@ struct Presenter {
+     composer: Option<crate::compose::Composer>,
+     #[cfg(feature = "diagnostics")]
+     panel: panel::Panel,
++    /// EZBG: the swap chain was made with the tearing flag ([`tearing`]); kept
++    /// for ResizeBuffers, which may not change it.
++    tearing: bool,
++    /// EZBG: presents ask to be shown at once; off for the rest of the run
++    /// after one such present is refused.
++    presents_tearing: bool,
++}
++
++/// EZBG `VICTORY_TEARING` (on unless `0`): whether frames are shown as soon as
++/// they are presented (`DXGI_FEATURE_PRESENT_ALLOW_TEARING`) instead of at the
++/// next refresh. A focused window runs as an independent flip with two
++/// buffers, so without it every frame waited for a refresh (VIctory-NVIDIA
++/// 8fc2254 measured about 2 fps). On G-SYNC screens nothing tears. Never with
++/// Streamline's frame-generation proxy, which paces frames itself.
++fn tearing(factory: &IDXGIFactory2) -> bool {
++    if std::env::var("VICTORY_TEARING").is_ok_and(|v| v.trim() == "0") {
++        return false;
++    }
++    let Ok(factory) = factory.cast::<IDXGIFactory5>() else { return false };
++    let mut allowed = windows::core::BOOL(0);
++    // SAFETY: a BOOL-sized answer for this feature.
++    let asked = unsafe {
++        factory.CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, (&raw mut allowed).cast(), size_of_val(&allowed) as u32)
++    };
++    asked.is_ok() && allowed.as_bool()
++}
++
++/// EZBG: the swap chain's flags for [`tearing`].
++fn chain_flags(tearing: bool) -> DXGI_SWAP_CHAIN_FLAG {
++    if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
+ }
+ 
+ /// The frame rate, shown in the window's caption every second and logged
+@@ -9827,7 +9857,7 @@ impl Host {
+             // SAFETY: no back buffer is held; every submission was waited for.
+             let resized = unsafe {
+                 p.swap_chain
+-                    .ResizeBuffers(BUFFERS, width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
++                    .ResizeBuffers(BUFFERS, width, height, format, chain_flags(p.tearing))
+             };
+             match resized {
+                 Ok(()) => {
+@@ -10053,7 +10083,14 @@ impl Host {
+                 },
+             );
+             let called = crate::streamline::present_called(&presenting);
+-            let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
++            let shown = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
++            if shown.is_err() && p.presents_tearing {
++                // EZBG: refused (some drivers at some sizes): the rest of the run
++                // presents at the next refresh.
++                tracing::warn!(code = %shown, frame, "a present shown at once was refused; presenting at the next refresh from now on");
++                p.presents_tearing = false;
++                let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
++            }
+             crate::streamline::present_returned(called);
+             crate::streamline::present_ends(presenting);
+             showing.next("the frame meter");
+@@ -10090,6 +10127,9 @@ impl Host {
+         // SAFETY: plain object creation for our window.
+         unsafe {
+             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
++            // EZBG: no tearing under Streamline's frame-generation proxy.
++            let tearing = tearing(&factory) && !crate::streamline::frame_generation_asked();
++            tracing::info!(tearing, "swap chain: frames shown as soon as presented (VICTORY_TEARING=0: at the next refresh)");
+             let desc = DXGI_SWAP_CHAIN_DESC1 {
+                 Width: width,
+                 Height: height,
+@@ -10101,6 +10141,7 @@ impl Host {
+                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                 BufferCount: BUFFERS,
+                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
++                Flags: chain_flags(tearing).0 as u32,
+                 ..Default::default()
+             };
+             // With frame generation, through Streamline's factory proxy and
+@@ -10147,6 +10188,8 @@ impl Host {
+                 composer: None,
+                 #[cfg(feature = "diagnostics")]
+                 panel: panel::Panel::new(),
++                tearing,
++                presents_tearing: tearing,
+             })
+         }
+     }
+diff --git a/crates/victory-gpu/src/streamline.rs b/crates/victory-gpu/src/streamline.rs
+index 6b18c5f..cfbb5d5 100644
+--- a/crates/victory-gpu/src/streamline.rs
++++ b/crates/victory-gpu/src/streamline.rs
+@@ -700,6 +700,12 @@ fn proxied_queue(sl: &Sl, device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
+     Some(native)
+ }
+ 
++/// EZBG: frame generation is ready, so the swap chain will be Streamline's
++/// proxy (tearing stays off then).
++pub(crate) fn frame_generation_asked() -> bool {
++    FG_READY.load(Acquire)
++}
++
+ /// For frame generation: Streamline's proxy of `factory` and the queue
+ /// proxy to make the swap chain with; `None` to make it as before.
+ pub(crate) fn swap_chain_factory(factory: &IDXGIFactory2) -> Option<(IDXGIFactory2, ID3D12CommandQueue)> {
+diff --git a/crates/victory-shader/src/emit/mod.rs b/crates/victory-shader/src/emit/mod.rs
+index 0139f23..ac48b9e 100644
+--- a/crates/victory-shader/src/emit/mod.rs
++++ b/crates/victory-shader/src/emit/mod.rs
+@@ -511,7 +511,11 @@ fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
+     emit(&c, &native, &p, &st, &io, &res)
+ }
+ 
+-/// Emits a program whose earlier stages already ran.
++/// Emits a program whose earlier stages already ran ([`emit_once`]). A wave64 compute program
++/// that does not translate with the branches that close or leave its loops taken by each host
++/// wave together ([`loops_wave`]) is tried once more without them, as before that step: the
++/// underwater picture's program (`926c46bab3b86bd6`) translated before it and no longer did, so
++/// its dispatch was dropped and diving showed a field of white flares (#539, #570).
+ pub fn emit(
+     c: &Container,
+     native: &NativeProgram,
+@@ -519,6 +523,38 @@ pub fn emit(
+     st: &structure::Structured,
+     io: &io::Io,
+     res: &resource::Resources,
++) -> Result<HostShader, ShaderError> {
++    let first = emit_once(c, native, p, st, io, res);
++    if !matches!(first, Err(ShaderError::Unsupported { .. })) || !loops_wave(native) {
++        return first;
++    }
++    LOOPS_OFF.with(|off| off.set(true));
++    let again = emit_once(c, native, p, st, io, res);
++    LOOPS_OFF.with(|off| off.set(false));
++    match again {
++        Ok(shader) => {
++            if std::env::var_os("VICTORY_WAVE_WHY").is_some() {
++                eprintln!("WAVE-LOOPS left out: the program translates without them");
++            }
++            Ok(shader)
++        }
++        Err(_) => first,
++    }
++}
++
++thread_local! {
++    /// [`emit`]'s second try: [`loops_wave`] off.
++    static LOOPS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// One try of [`emit`].
++fn emit_once(
++    c: &Container,
++    native: &NativeProgram,
++    p: &ir::Program,
++    st: &structure::Structured,
++    io: &io::Io,
++    res: &resource::Resources,
+ ) -> Result<HostShader, ShaderError> {
+     // (what an earlier program's lowering on this thread left behind)
+     lower::take_needs();
+@@ -903,7 +939,7 @@ fn widen(
+ /// - `2`: every compute program;
+ /// - `0`: none, as before.
+ fn loops_wave(native: &NativeProgram) -> bool {
+-    if native.stage != HwStage::Cs {
++    if native.stage != HwStage::Cs || LOOPS_OFF.with(std::cell::Cell::get) {
+         return false;
+     }
+     match std::env::var("VICTORY_LOOPS_WAVE").ok().as_deref().map(str::trim) {

@@ -1,0 +1,70 @@
+diff --git a/crates/victory-gpu/src/commit.rs b/crates/victory-gpu/src/commit.rs
+new file mode 100644
+index 0000000..208834a
+--- /dev/null
++++ b/crates/victory-gpu/src/commit.rs
+@@ -0,0 +1,64 @@
++//! OS commit headroom: how much more the machine can commit right now.
++//! `ullAvailPageFile` is exactly that (free page file plus free physical
++//! memory), and the one number that predicts 0x8007000E. Sampled at most
++//! every 32 ms so a hot path can ask it.
++//!
++//! LOCAL: from the EZBG review of WASDeKeys/victory-low-end-pc, which fixed a
++//! run that wedged on 0x8007000E with the card a third used and commit at
++//! 1 GiB: RAM caches (staging blocks, loose shadows) must shrink on commit
++//! pressure, not only on low physical memory.
++
++use std::sync::atomic::{AtomicU64, Ordering};
++
++const MIB: u64 = 1 << 20;
++
++/// Headroom under which commit is treated as scarce.
++pub(crate) const SCARCE: u64 = 2 * 1024 * MIB;
++/// Headroom under which commit is treated as critical.
++pub(crate) const CRITICAL: u64 = 1536 * MIB;
++
++static AVAILABLE: AtomicU64 = AtomicU64::new(u64::MAX);
++static NEXT_SAMPLE: AtomicU64 = AtomicU64::new(0);
++
++/// Available commit in bytes now (`None`: not sampled yet on this machine).
++pub(crate) fn headroom() -> Option<u64> {
++    let bytes = AVAILABLE.load(Ordering::Relaxed);
++    (bytes != u64::MAX).then_some(bytes)
++}
++
++/// [`headroom`], refreshed if the last sample is older than 32 ms.
++pub(crate) fn headroom_now(now_ms: u64) -> Option<u64> {
++    let next = NEXT_SAMPLE.load(Ordering::Relaxed);
++    if now_ms >= next
++        && NEXT_SAMPLE
++            .compare_exchange(next, now_ms.saturating_add(32), Ordering::Relaxed, Ordering::Relaxed)
++            .is_ok()
++        && let Some(bytes) = available()
++    {
++        AVAILABLE.store(bytes, Ordering::Relaxed);
++    }
++    headroom()
++}
++
++pub(crate) fn scarce(now_ms: u64) -> bool {
++    headroom_now(now_ms).is_some_and(|bytes| bytes < SCARCE)
++}
++
++pub(crate) fn critical(now_ms: u64) -> bool {
++    headroom_now(now_ms).is_some_and(|bytes| bytes < CRITICAL)
++}
++
++fn available() -> Option<u64> {
++    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
++    // SAFETY: a plain query into a zeroed struct of the declared size.
++    unsafe {
++        let mut status = MEMORYSTATUSEX {
++            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
++            ..Default::default()
++        };
++        if GlobalMemoryStatusEx(&mut status) == 0 {
++            return None;
++        }
++        Some(status.ullAvailPageFile)
++    }
++}

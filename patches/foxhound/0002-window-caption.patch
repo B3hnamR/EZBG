@@ -1,0 +1,86 @@
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+index cc13461..f5c79e2 100644
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -8903,9 +8903,15 @@ impl Meter {
+             buffer.truncate(n.max(0) as usize);
+             self.caption = Some(buffer);
+         }
+-        let Some(caption) = &self.caption else { return };
+-        let text = format!(" | VIctory {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+-        let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
++        let stats = format!("{fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
++        let mut text: Vec<u16> = match caption_name() {
++            Some(name) if caption_stats() => name.iter().copied().chain(format!(" | {stats}").encode_utf16()).collect(),
++            Some(name) => name.clone(),
++            None => {
++                let Some(caption) = &self.caption else { return };
++                caption.iter().copied().chain(format!(" | VIctory {stats}").encode_utf16()).collect()
++            }
++        };
+         text.push(0);
+         // Setting the text waits for the window's thread (a title thread,
+         // which may not pump for a while), so a thread of ours does it and
+@@ -10506,3 +10512,23 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at
+     }
+ }
+ 
++/// `VICTORY_CAPTION=<text>`: the window's title in place of the title's own
++/// name and "VIctory" (a launcher's brand). Unset: as before.
++fn caption_name() -> Option<&'static Vec<u16>> {
++    static NAME: OnceLock<Option<Vec<u16>>> = OnceLock::new();
++    NAME.get_or_init(|| {
++        use std::os::windows::ffi::OsStrExt;
++        std::env::var_os("VICTORY_CAPTION")
++            .filter(|v| !v.is_empty())
++            .map(|v| v.encode_wide().collect())
++    })
++    .as_ref()
++}
++
++/// `VICTORY_CAPTION_STATS=0`: with `VICTORY_CAPTION`, the name alone, without
++/// the frame rate after it (overlays that read the rate from the caption then
++/// have the five-second report only).
++fn caption_stats() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("VICTORY_CAPTION_STATS").is_none_or(|v| v != "0"))
++}
+diff --git a/crates/victory-hle/src/modules/lifecycle.rs b/crates/victory-hle/src/modules/lifecycle.rs
+index 09c6baa..dc4e620 100644
+--- a/crates/victory-hle/src/modules/lifecycle.rs
++++ b/crates/victory-hle/src/modules/lifecycle.rs
+@@ -118,6 +118,7 @@ pub extern "system" fn CreateWindowExW(
+         )
+     };
+     hook(hwnd);
++    brand(hwnd, parent);
+     hwnd
+ }
+ 
+@@ -144,9 +145,26 @@ pub extern "system" fn CreateWindowExA(
+         )
+     };
+     hook(hwnd);
++    brand(hwnd, parent);
+     hwnd
+ }
+ 
++/// `VICTORY_CAPTION=<text>`: a top-level window of the title gets that title
++/// as it is made, so the title's own name is never shown (the frame-rate
++/// caption, `victory_gpu::host`, keeps it afterwards).
++fn brand(hwnd: HWND, parent: HWND) {
++    if hwnd.is_null() || !parent.is_null() {
++        return;
++    }
++    let Some(name) = std::env::var_os("VICTORY_CAPTION").filter(|v| !v.is_empty()) else { return };
++    use std::os::windows::ffi::OsStrExt;
++    let wide: Vec<u16> = name.encode_wide().chain([0]).collect();
++    // SAFETY: a window this thread just made, and a NUL-terminated text.
++    unsafe {
++        wm::SetWindowTextW(hwnd, wide.as_ptr());
++    }
++}
++
+ /// A console title sizes its window to its render target (
+ /// the title: 3840x2160 on a Series X), which can exceed the host's screen.
+ /// A top-level window larger than the work area is shrunk to fit, keeping

@@ -1,0 +1,13 @@
+diff --git a/crates/victory-gpu/src/resource.rs b/crates/victory-gpu/src/resource.rs
+index 5bb4a46..8ffd3c9 100644
+--- a/crates/victory-gpu/src/resource.rs
++++ b/crates/victory-gpu/src/resource.rs
+@@ -1804,7 +1804,7 @@ fn room_percent() -> u64 {
+         std::env::var("VICTORY_TEXTURE_ROOM_PERCENT")
+             .ok()
+             .and_then(|v| v.trim().parse::<u64>().ok())
+-            .map_or(90, |percent| percent.clamp(50, 97))
++            .map_or_else(default_room_percent, |percent| percent.clamp(50, 97))
+     })
+ }
+ 

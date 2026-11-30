@@ -1,0 +1,44 @@
+diff --git a/crates/victory-gpu/src/pipeline.rs b/crates/victory-gpu/src/pipeline.rs
+index bd5c8bc..3a7619f 100644
+--- a/crates/victory-gpu/src/pipeline.rs
++++ b/crates/victory-gpu/src/pipeline.rs
+@@ -510,15 +510,37 @@ fn skipped_shader(p: &Pipeline) -> Option<&str> {
+         let value = std::env::var("VICTORY_SKIP_PIPELINES").unwrap_or_default();
+         parse_skip_hashes(&value)
+     });
+-    if hashes.is_empty() {
++    let names = skip_names();
++    if hashes.is_empty() && names.is_empty() {
+         return None;
+     }
+     p.shaders
+         .iter()
+-        .find(|shader| hashes.contains(&shader.hash))
++        .find(|shader| {
++            hashes.contains(&shader.hash)
++                || names.iter().any(|n| shader.container.windows(n.len()).any(|w| w == n.as_bytes()))
++        })
+         .map(|shader| shader.hash.as_str())
+ }
+ 
++/// `VICTORY_SKIP_NAMED=<name>[,..]`: pipelines whose console shader carries
++/// one of these names (as the title's containers name their programs,
++/// `CS_ScreenProbes_ActivateRays`) are skipped like `VICTORY_SKIP_PIPELINES`
++/// hashes. From foxhound's `left_out` (pipeline/make.rs), which skips the
++/// screen probes' ray activation by name while the structure builder is off.
++#[cfg(all(windows, feature = "diagnostics"))]
++fn skip_names() -> &'static [String] {
++    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
++    NAMES.get_or_init(|| {
++        std::env::var("VICTORY_SKIP_NAMED")
++            .unwrap_or_default()
++            .split(',')
++            .map(|n| n.trim().to_owned())
++            .filter(|n| n.len() >= 4)
++            .collect()
++    })
++}
++
+ #[cfg(all(windows, feature = "diagnostics"))]
+ pub(crate) fn is_skipped(this: This) -> bool {
+     !this.is_null() && skipped_shader(pipeline(this)).is_some()

@@ -1,0 +1,70 @@
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+index b0ba918..f2cbf1b 100644
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -5476,6 +5476,41 @@ mod thread_tests {
+ /// `stride` bytes apart (no root arguments, so no root signature), made
+ /// once.
+ fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
++    use std::sync::OnceLock;
++
++    static FAST: OnceLock<bool> = OnceLock::new();
++    static COMMON: [OnceLock<ID3D12CommandSignature>; 4 * SIGNATURE_STRIDES] =
++        [const { OnceLock::new() }; 4 * SIGNATURE_STRIDES];
++    if *FAST.get_or_init(|| crate::switch::on("VICTORY_EZBG_INDIRECT_SIGNATURES"))
++        && let Some(i) = signature_slot(kind, stride)
++    {
++        let slot = &COMMON[i];
++        if let Some(signature) = slot.get() {
++            return Some(signature.clone());
++        }
++        // All misses still resolve under the original lock. In particular,
++        // concurrent first callers get the same signature and errors can retry.
++        let signature = locked_host_signature(kind, stride)?;
++        return Some(slot.get_or_init(|| signature).clone());
++    }
++    locked_host_signature(kind, stride)
++}
++
++const SIGNATURE_STRIDES: usize = 256 / 4;
++
++fn signature_slot(kind: u32, stride: u32) -> Option<usize> {
++    let row = match kind {
++        0..=2 => kind as usize,
++        10 => 3,
++        _ => return None,
++    };
++    if !(4..=256).contains(&stride) || stride % 4 != 0 {
++        return None;
++    }
++    Some(row * SIGNATURE_STRIDES + stride as usize / 4 - 1)
++}
++
++fn locked_host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
+     static MADE: std::sync::Mutex<Vec<((u32, u32), ID3D12CommandSignature)>> =
+         std::sync::Mutex::new(Vec::new());
+     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+@@ -5510,6 +5545,23 @@ fn host_signature(kind: u32, stride: u32) -> Option<ID3D12CommandSignature> {
+     Some(signature)
+ }
+ 
++#[cfg(test)]
++mod signature_slot_tests {
++    use super::{SIGNATURE_STRIDES, signature_slot};
++
++    #[test]
++    fn every_common_kind_and_stride_has_its_own_slot() {
++        let slots: Vec<_> = [0, 1, 2, 10]
++            .into_iter()
++            .flat_map(|kind| (4..=256).step_by(4).map(move |stride| signature_slot(kind, stride)))
++            .collect();
++        assert_eq!(slots, (0..4 * SIGNATURE_STRIDES).map(Some).collect::<Vec<_>>());
++        for (kind, stride) in [(3, 16), (105, 12), (0, 0), (1, 20 + 1), (10, 260), (0, u32::MAX)] {
++            assert_eq!(signature_slot(kind, stride), None);
++        }
++    }
++}
++
+ /// Gets what a shader reads or writes through a view ready: buffer data
+ /// copied, textures moved to the state they need.
+ pub(crate) fn view_kind(view: &View) -> Option<ResourceType> {

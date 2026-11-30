@@ -1,0 +1,216 @@
+diff --git a/crates/victory-hle/Cargo.toml b/crates/victory-hle/Cargo.toml
+index d91f14f..89f9740 100644
+--- a/crates/victory-hle/Cargo.toml
++++ b/crates/victory-hle/Cargo.toml
+@@ -30,6 +30,7 @@ windows-sys = { workspace = true, features = [
+     "Win32_System_Memory",
+     "Win32_System_Power",
+     "Win32_System_ProcessStatus",
++    "Win32_System_SystemInformation",
+     "Win32_System_Threading",
+     "Win32_UI_Input_KeyboardAndMouse",
+     "Win32_UI_Input_XboxController",
+diff --git a/crates/victory-hle/src/modules/dstorage.rs b/crates/victory-hle/src/modules/dstorage.rs
+index 8659474..adef0d5 100644
+--- a/crates/victory-hle/src/modules/dstorage.rs
++++ b/crates/victory-hle/src/modules/dstorage.rs
+@@ -150,7 +150,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
+     // SAFETY: a handle we just opened and nobody else owns.
+     let file = unsafe { std::fs::File::from_raw_handle(handle) };
+     let files = Files::new(file, Io::chosen());
+-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files });
++    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { files, id: NEXT_FILE.fetch_add(1, Ordering::Relaxed) });
+     if stream_log::on() {
+         stream_log::line(format_args!("F\t{:x}\t{kept}", file as usize));
+     }
+@@ -278,6 +278,140 @@ static FACTORY_VTABLE: Methods<16> = Methods([
+ 
+ struct File {
+     files: Files,
++    /// EZBG: never reused by another file object ([`decoded`]'s keys).
++    id: u64,
++}
++
++/// EZBG: the next [`File::id`].
++static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
++
++/// EZBG `VICTORY_DSTORAGE_CACHE_MB`: decoded results of compressed requests
++/// read from the title's package files, kept to be copied again. Turning
++/// the camera the title repeats almost every decompressing request (same
++/// file, offset, sizes, options; klbf-lab measured 99.7 %), and decoding
++/// them again (zlib, BCPack in software) is CPU time the frame waits for.
++/// Default: a sixteenth of the PC's memory, at most 1536 MB; `0`: off.
++/// Requests from memory are never kept: only files, which do not change
++/// while the title runs. Sixteen shards, each two generations (a hit in the
++/// old one moves it to the new one; when the new one fills half its share
++/// the old one goes), so workers rarely wait for each other.
++mod decoded {
++    use std::collections::HashMap;
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    use std::sync::{Arc, Mutex, OnceLock};
++
++    /// File id, offset, source, intermediate and destination size, options.
++    pub(super) type Key = (u64, u64, u32, u32, u32, u64);
++
++    #[derive(Default)]
++    struct Shard {
++        young: HashMap<Key, Arc<[u8]>>,
++        old: HashMap<Key, Arc<[u8]>>,
++        young_bytes: usize,
++    }
++
++    impl Shard {
++        fn get(&mut self, key: &Key, share: usize) -> Option<Arc<[u8]>> {
++            if let Some(b) = self.young.get(key) {
++                return Some(b.clone());
++            }
++            let b = self.old.remove(key)?;
++            self.add(*key, b.clone(), share);
++            Some(b)
++        }
++
++        fn add(&mut self, key: Key, bytes: Arc<[u8]>, share: usize) {
++            self.young_bytes += bytes.len();
++            if let Some(was) = self.young.insert(key, bytes) {
++                self.young_bytes -= was.len();
++            }
++            if self.young_bytes >= share / 2 {
++                self.old = std::mem::take(&mut self.young);
++                self.young_bytes = 0;
++            }
++        }
++    }
++
++    const SHARDS: usize = 16;
++    static CACHE: [Mutex<Option<Shard>>; SHARDS] = [const { Mutex::new(None) }; SHARDS];
++    /// Copied from the cache, decoded.
++    static COUNT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
++
++    /// The default budget in MB for a PC with `total_mb` of memory.
++    pub(super) fn default_mb(total_mb: u64) -> usize {
++        if total_mb == 0 { 1536 } else { (total_mb / 16).min(1536) as usize }
++    }
++
++    /// The budget in bytes (0: off).
++    pub(super) fn budget() -> usize {
++        static BYTES: OnceLock<usize> = OnceLock::new();
++        *BYTES.get_or_init(|| {
++            let mb = std::env::var("VICTORY_DSTORAGE_CACHE_MB").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| {
++                use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
++                // SAFETY: plain data the call fills in.
++                let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
++                m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
++                // SAFETY: a sized structure.
++                let total = if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m.ullTotalPhys >> 20 } else { 0 };
++                default_mb(total)
++            });
++            tracing::info!(mb, "dstorage: decoded results kept (VICTORY_DSTORAGE_CACHE_MB)");
++            mb << 20
++        })
++    }
++
++    fn shard(key: &Key) -> &'static Mutex<Option<Shard>> {
++        let h = key.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ key.1.rotate_left(17) ^ u64::from(key.4);
++        &CACHE[(h >> 7) as usize % SHARDS]
++    }
++
++    pub(super) fn get(key: &Key) -> Option<Arc<[u8]>> {
++        let share = budget() / SHARDS;
++        let b = shard(key).lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.get(key, share);
++        if b.is_some() {
++            count(true);
++        }
++        b
++    }
++
++    pub(super) fn put(key: Key, bytes: &[u8]) {
++        count(false);
++        let share = budget() / SHARDS;
++        if bytes.len() > share / 8 {
++            return;
++        }
++        let bytes: Arc<[u8]> = Arc::from(bytes);
++        shard(&key).lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Shard::default).add(key, bytes, share);
++    }
++
++    /// A line every 2^n decodes and copies.
++    fn count(hit: bool) {
++        let n = COUNT[usize::from(hit)].fetch_add(1, Relaxed) + 1;
++        if n.is_power_of_two() && n >= 4096 {
++            let (copied, decoded) = (COUNT[1].load(Relaxed), COUNT[0].load(Relaxed));
++            tracing::info!(copied, decoded, "dstorage: decoded results copied from the cache / decoded (VICTORY_DSTORAGE_CACHE_MB)");
++        }
++    }
++
++    #[cfg(test)]
++    #[test]
++    fn generations_and_budget() {
++        let k = |n| (1, n, 10, 0, 4, 1);
++        let mut s = Shard::default();
++        // Share 16 bytes: the young generation rolls at 8.
++        s.add(k(0), Arc::from(&[1u8; 4][..]), 16);
++        assert_eq!(&*s.get(&k(0), 16).unwrap(), &[1; 4]);
++        s.add(k(1), Arc::from(&[2u8; 4][..]), 16);
++        assert!(s.young.is_empty() && s.old.len() == 2);
++        assert_eq!(&*s.get(&k(1), 16).unwrap(), &[2; 4]);
++        assert!(s.young.contains_key(&k(1)) && !s.old.contains_key(&k(1)));
++        s.add(k(2), Arc::from(&[3u8; 4][..]), 16);
++        assert!(s.get(&k(0), 16).is_none(), "never hit again: gone");
++        assert!(s.get(&k(1), 16).is_some() && s.get(&k(2), 16).is_some());
++        assert_eq!(default_mb(16 * 1024), 1024);
++        assert_eq!(default_mb(64 * 1024), 1536);
++        assert_eq!(default_mb(0), 1536);
++    }
+ }
+ 
+ /// How files are read (`VICTORY_DSTORAGE_IO`).
+@@ -1428,6 +1562,23 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
+         return into_destination(request, size, |out| read_into(request, out).map(|()| size))
+             .map_err(|hr| fail(hr, "copying"));
+     }
++    // EZBG: decoded before from the same file: copied, nothing read or decoded.
++    let key = (options & MEMORY_SOURCE == 0 && decoded::budget() != 0).then(|| {
++        // SAFETY: our file object; the title keeps it open while its
++        // requests run (`read_source` reads it the same way).
++        let id = unsafe { &*request.source.cast::<Instance<File>>() }.state.id;
++        (id, request.offset, request.source_size, request.intermediate_size, request.destination_size, options)
++    });
++    if let Some(key) = key
++        && let Some(bytes) = decoded::get(&key)
++        && bytes.len() == size
++    {
++        return into_destination(request, size, |out| {
++            out.copy_from_slice(&bytes);
++            Ok(size)
++        })
++        .map_err(|hr| fail(hr, "copying from the cache"));
++    }
+     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
+     let source = read_source(request).map_err(|hr| fail(hr, "reading the source"))?;
+     // The console's order: zlib first, then BCPack.
+@@ -1439,11 +1590,20 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
+     } else {
+         source
+     };
+-    into_destination(request, size, |out| match tables {
+-        Some(tables) => bcpack::decode(bc, &source, out, tables)
+-            .map(|()| out.len())
+-            .map_err(|e| fail(INVALID_DATA, &e.to_string())),
+-        None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
++    into_destination(request, size, |out| {
++        let n = match tables {
++            Some(tables) => bcpack::decode(bc, &source, out, tables)
++                .map(|()| out.len())
++                .map_err(|e| fail(INVALID_DATA, &e.to_string())),
++            None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
++        }?;
++        // EZBG: only a whole result is kept.
++        if let Some(key) = key
++            && n == size
++        {
++            decoded::put(key, out);
++        }
++        Ok(n)
+     })?;
+     tracing::trace!(
+         options = format_args!("{options:#x}"),

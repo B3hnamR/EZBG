@@ -1,0 +1,26 @@
+diff --git a/crates/victory-gpu/src/shadow.rs b/crates/victory-gpu/src/shadow.rs
+index 18bdfa2..aec2842 100644
+--- a/crates/victory-gpu/src/shadow.rs
++++ b/crates/victory-gpu/src/shadow.rs
+@@ -1545,9 +1545,19 @@ fn spin(there: impl Fn() -> bool) {
+     }
+ }
+ 
+-/// How many threads are kept for [`wide`].
++/// How many threads are kept for [`wide`]: a quarter of the processors, 2 to 6;
++/// (EZBG) `VICTORY_WIDE_THREADS=<n>` (1 to 15) sets it. The submitting thread
++/// waits for these at every submission's refreshes, and on an 8-core / 16-thread
++/// CPU the four by default stood mostly idle while it was the busiest thread.
+ fn wide_threads() -> usize {
+-    std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6)
++    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
++    *N.get_or_init(|| {
++        let default = std::thread::available_parallelism().map_or(4, |n| n.get() / 4).clamp(2, 6);
++        std::env::var("VICTORY_WIDE_THREADS")
++            .ok()
++            .and_then(|v| v.trim().parse::<usize>().ok())
++            .map_or(default, |n| n.clamp(1, 15))
++    })
+ }
+ 
+ fn workers() -> &'static Workers {

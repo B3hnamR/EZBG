@@ -1,0 +1,62 @@
+diff --git a/crates/victory-hle/src/modules/mouse.rs b/crates/victory-hle/src/modules/mouse.rs
+index f5e1136..7d06d8d 100644
+--- a/crates/victory-hle/src/modules/mouse.rs
++++ b/crates/victory-hle/src/modules/mouse.rs
+@@ -113,6 +113,29 @@ pub(crate) fn enabled() -> bool {
+     std::env::var_os("VICTORY_MOUSE").is_some_and(|v| v != "0")
+ }
+ 
++/// (EZBG) Windows is moving or sizing the title's window.
++static SIZING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++/// (EZBG) F7 turned the mouse camera off.
++static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++static F7_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// (EZBG) Whether the cursor is the user's now: Alt held (move or size the
++/// window, reach other programs), the window being moved or sized, or the
++/// mouse camera turned off with F7 (F7 again turns it on).
++fn released() -> bool {
++    const VK_MENU: i32 = 0x12;
++    const VK_F7: i32 = 0x76;
++    // SAFETY: plain queries of key state.
++    let f7 = unsafe { GetAsyncKeyState(VK_F7) } < 0;
++    if f7 && !F7_DOWN.swap(true, Ordering::Relaxed) {
++        let off = !OFF.fetch_xor(true, Ordering::Relaxed);
++        tracing::info!(off, "the mouse camera: F7");
++    } else if !f7 {
++        F7_DOWN.store(false, Ordering::Relaxed);
++    }
++    OFF.load(Ordering::Relaxed) || SIZING.load(Ordering::Relaxed) || unsafe { GetAsyncKeyState(VK_MENU) } < 0
++}
++
+ /// The title's window is up: the mouse reports to it.
+ pub(crate) fn attach(hwnd: *mut core::ffi::c_void) {
+     if !enabled() {
+@@ -129,7 +152,14 @@ pub(crate) fn on_message(hwnd: isize, message: u32, _wparam: usize, lparam: isiz
+     // cursor, so the pinned pointer is not drawn in the middle of the picture.
+     const WM_SETCURSOR: u32 = 0x20;
+     const HTCLIENT: isize = 1;
+-    if !enabled() || message != WM_SETCURSOR || (lparam & 0xFFFF) != HTCLIENT {
++    // (EZBG) Windows moving or sizing the window: the cursor is the user's.
++    const WM_ENTERSIZEMOVE: u32 = 0x231;
++    const WM_EXITSIZEMOVE: u32 = 0x232;
++    if message == WM_ENTERSIZEMOVE || message == WM_EXITSIZEMOVE {
++        SIZING.store(message == WM_ENTERSIZEMOVE, Ordering::Relaxed);
++        return false;
++    }
++    if !enabled() || message != WM_SETCURSOR || (lparam & 0xFFFF) != HTCLIENT || released() {
+         return false;
+     }
+     // SAFETY: plain queries; a null cursor hides the pointer.
+@@ -154,6 +184,11 @@ pub(crate) fn apply(pad: &mut super::gameinput::PadState) {
+     if hwnd == 0 || unsafe { GetForegroundWindow() } as isize != hwnd {
+         return;
+     }
++    // (EZBG) The cursor is let go while Alt is held, while the window is
++    // being moved or sized, and after F7 until F7 again.
++    if released() {
++        return;
++    }
+     let hwnd = hwnd as *mut core::ffi::c_void;
+     let mut r = Rect::default();
+     if unsafe { GetClientRect(hwnd, &mut r) } == 0 {

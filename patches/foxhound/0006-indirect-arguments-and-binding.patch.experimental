@@ -1,0 +1,439 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+index 9045bb0..0d87ec6 100644
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -3356,7 +3356,9 @@ impl HostHeap {
+     /// made one, else as [`HostHeap::make_at`] does, and keeps that
+     /// ([`ListViews`]). What is known of the record in this recording;
+     /// `None` (the slot is not made): not a view kept so.
+-    pub(crate) fn make_listed(&self, recording: u64, words: [u32; 3], index: u32) -> Option<Listed> {
++    pub(crate) fn make_listed(&self, recording: u64, words: [u32; 3], index: u32) -> Option<(ListedViewId, Listed)> {
++        use std::collections::hash_map::Entry;
++
+         if self.sampler {
+             return None;
+         }
+@@ -3368,38 +3370,48 @@ impl HostHeap {
+             let views = views.as_mut()?;
+             if views.recording != recording {
+                 views.recording = recording;
++                views.by_record.clear();
+                 views.made.clear();
+             }
+             let twins = self.twins.get(index as usize).is_some();
+-            if !views.made.contains_key(&words) {
+-                let view = super::view_at(words[1], words[2])?;
+-                let at = 2 * views.made.len() as u32;
+-                // (A constant buffer's bytes are copied for each draw.)
+-                if at >= ListViews::SLOTS || matches!(view, View::Constant(..)) {
+-                    return None;
++            let start = views.start;
++            let step = views.step;
++            let slot = |i: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: start + i as usize * step };
++            let id = match views.by_record.entry(words) {
++                Entry::Occupied(e) => *e.get(),
++                Entry::Vacant(e) => {
++                    let view = super::view_at(words[1], words[2])?;
++                    let id = views.made.len() as u32;
++                    let at = 2 * id;
++                    // A constant buffer's bytes are copied for each draw.
++                    if at >= ListViews::SLOTS || matches!(view, View::Constant(..)) {
++                        return None;
++                    }
++                    let twin = twinned(&view);
++                    let kept = make_twinned(&view, slot(at), Some(slot(at + 1)))?;
++                    let stride_word = view_stride_word(&view);
++                    let listed = Listed {
++                        kind: crate::draw::view_kind(&view),
++                        texture: is_texture_view(&view),
++                        ready: (0, 0, false),
++                        tabled: None,
++                    };
++                    views.made.push(ListView { words, view, twin, stride_word, kept, listed });
++                    e.insert(id);
++                    id
+                 }
+-                let twin = twinned(&view);
+-                let kept = make_twinned(&view, views.slot(at), Some(views.slot(at + 1)))?;
+-                let stride_word = view_stride_word(&view);
+-                let listed = Listed {
+-                    kind: crate::draw::view_kind(&view),
+-                    texture: is_texture_view(&view),
+-                    ready: (0, 0, false),
+-                    tabled: None,
+-                };
+-                views.made.insert(words, ListView { view, at, twin, stride_word, kept, listed });
+-            }
+-            let made = &views.made[&words];
+-            self.copy_from(index, views.slot(made.at));
++            };
++            let made = &views.made[id as usize];
++            self.copy_from(index, slot(2 * id));
+             if made.twin && twins {
+-                self.copy_from(self.raw + index, views.slot(made.at + 1));
++                self.copy_from(self.raw + index, slot(2 * id + 1));
+                 self.twins[index as usize].store(true, std::sync::atomic::Ordering::Relaxed);
+             } else {
+                 self.clear_twin(index);
+             }
+             self.write_stride(index, made.stride_word);
+             self.keep(index, made.kept.clone());
+-            Some(made.listed)
++            Some((ListedViewId { recording, id, words }, made.listed))
+         })
+     }
+ 
+@@ -6615,12 +6627,21 @@ mod tests {
+         let mut slot_mem = [0u32; 8];
+         crate::descriptor::record(slot_mem.as_mut_ptr() as u64, u16x4);
+         let rec = [slot_mem[0], slot_mem[1], slot_mem[2]];
+-        assert!(heap.make_listed(0x1234, rec, s0).is_some());
++        let (cached, mut listed) = heap.make_listed(0x1234, rec, s0).unwrap();
++        listed.ready = (99, 12, true);
++        cached.note(listed);
++        assert!(matches!(cached.view(), Some(View::Placed(..))));
+         assert_eq!(read_stride(s0), 8 | VIEW_INTEGER);
+         heap.make_null(s0 + 3);
+         assert_eq!(read_stride(s0 + 3), 0);
+-        assert!(heap.make_listed(0x1234, rec, s0 + 3).is_some());
++        let (_, listed) = heap.make_listed(0x1234, rec, s0 + 3).unwrap();
++        assert_eq!(listed.ready, (99, 12, true));
+         assert_eq!(read_stride(s0 + 3), 8 | VIEW_INTEGER);
++
++        // A new recording reuses the CPU descriptor slot but not its ready state.
++        let (_, listed) = heap.make_listed(0x1235, rec, s0 + 3).unwrap();
++        assert_eq!(listed.ready, (0, 0, false));
++        assert!(cached.view().is_none());
+     }
+ }
+ 
+@@ -6638,9 +6659,8 @@ pub(crate) struct Listed {
+ }
+ 
+ struct ListView {
++    words: [u32; 3],
+     view: View,
+-    /// Its descriptor's slot in [`ListViews`]; its raw twin's is the next.
+-    at: u32,
+     twin: bool,
+     stride_word: u32,
+     kept: Kept,
+@@ -6659,10 +6679,12 @@ struct ListView {
+ /// copies its descriptor.
+ struct ListViews {
+     recording: u64,
+-    heap: ID3D12DescriptorHeap,
++    _heap: ID3D12DescriptorHeap,
+     step: usize,
+     start: usize,
+-    made: std::collections::HashMap<[u32; 3], ListView, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
++    by_record: std::collections::HashMap<[u32; 3], u32, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
++    // Each view occupies two CPU descriptor slots, starting at twice its index.
++    made: Vec<ListView>,
+ }
+ 
+ impl ListViews {
+@@ -6682,38 +6704,54 @@ impl ListViews {
+                 .ok()?;
+             let step = host.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
+             let start = heap.GetCPUDescriptorHandleForHeapStart().ptr;
+-            Some(ListViews { recording: 0, heap, step, start, made: Default::default() })
++            Some(ListViews { recording: 0, _heap: heap, step, start, by_record: Default::default(), made: Vec::new() })
+         }
+     }
+-
+-    fn slot(&self, i: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+-        debug_assert!(i < Self::SLOTS && !windows::core::Interface::as_raw(&self.heap).is_null());
+-        D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.start + i as usize * self.step }
+-    }
+ }
+ 
+ thread_local! {
+     static LIST_VIEWS: std::cell::RefCell<Option<ListViews>> = const { std::cell::RefCell::new(None) };
+ }
+ 
+-/// The view the record `words` names, as this thread made it for `recording`.
+-pub(crate) fn listed_view(recording: u64, words: [u32; 3]) -> Option<View> {
+-    LIST_VIEWS.with(|views| {
+-        let views = views.borrow();
+-        let views = views.as_ref().filter(|v| v.recording == recording)?;
+-        views.made.get(&words).map(|m| m.view.clone())
+-    })
++/// Identifies a cached view without hashing its descriptor record again.
++#[derive(Clone, Copy)]
++pub(crate) struct ListedViewId {
++    recording: u64,
++    id: u32,
++    words: [u32; 3],
+ }
+ 
+-/// Notes what is known of the record `words` in `recording`.
+-pub(crate) fn note_listed(recording: u64, words: [u32; 3], listed: Listed) {
+-    LIST_VIEWS.with(|views| {
+-        if let Some(views) = views.borrow_mut().as_mut().filter(|v| v.recording == recording)
+-            && let Some(made) = views.made.get_mut(&words)
+-        {
+-            made.listed = listed;
++impl ListedViewId {
++    fn index(self, views: &ListViews) -> Option<usize> {
++        if views.recording != self.recording {
++            return None;
+         }
+-    });
++        let i = self.id as usize;
++        if views.made.get(i).is_some_and(|v| v.words == self.words) {
++            Some(i)
++        } else {
++            // A recording can be revisited after the thread recorded another list.
++            views.by_record.get(&self.words).map(|&i| i as usize)
++        }
++    }
++
++    pub(crate) fn view(self) -> Option<View> {
++        LIST_VIEWS.with(|views| {
++            let views = views.borrow();
++            let views = views.as_ref()?;
++            Some(views.made[self.index(views)?].view.clone())
++        })
++    }
++
++    pub(crate) fn note(self, listed: Listed) {
++        LIST_VIEWS.with(|views| {
++            if let Some(views) = views.borrow_mut().as_mut()
++                && let Some(i) = self.index(views)
++            {
++                views.made[i].listed = listed;
++            }
++        });
++    }
+ }
+ 
+ /// Whether a list makes a view its tables hold once (`VICTORY_LIST_VIEWS=0`:
+diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
+index b0ba918..9d6c7d3 100644
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
+@@ -4644,7 +4644,7 @@ impl State {
+                 // and nothing more if nothing changed in the list since.
+                 if list_views
+                     && let Some(words) = crate::descriptor::record_at(table + u64::from(k) * 32)
+-                    && let Some(mut listed) = host.make_listed(recording, words, index)
++                    && let Some((cached, mut listed)) = host.make_listed(recording, words, index)
+                 {
+                     let kind = group
+                         .entry(k)
+@@ -4657,7 +4657,7 @@ impl State {
+                             if listed.ready.2 {
+                                 TESTED_DEPTH.set((tested.0, true));
+                             }
+-                        } else if let Some(view) = crate::descriptor::host::listed_view(recording, words) {
++                        } else if let Some(view) = cached.view() {
+                             let _ = crate::residency::take_staging_deferred();
+                             TESTED_DEPTH.set((tested.0, false));
+                             readable(list, kind, &view);
+@@ -4685,7 +4685,7 @@ impl State {
+                         }
+                     }
+                     if was != (listed.ready, listed.tabled) {
+-                        crate::descriptor::host::note_listed(recording, words, listed);
++                        cached.note(listed);
+                     }
+                     continue;
+                 }
+diff --git a/crates/victory-gpu/src/indirect.rs b/crates/victory-gpu/src/indirect.rs
+index 4670740..9b1a02b 100644
+--- a/crates/victory-gpu/src/indirect.rs
++++ b/crates/victory-gpu/src/indirect.rs
+@@ -3064,6 +3064,25 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_DispatchThreadID) {
+         assert_eq!((memory[0], memory[TABLE as usize / 4]), (JOBS, 0xffff_ffff));
+     }
+ 
++    #[test]
++    fn batch_key_keeps_all_sources_and_kinds_distinct_at_large_offsets() {
++        use batch::{SLOT, TABLE, Table};
++        let mut memory = [0u32; TABLE as usize / 4];
++        // SAFETY: backed by the whole table, which outlives these writes.
++        let mut t = unsafe { Table::new(memory.as_mut_ptr().cast(), 0, [1, 2, 3, 4]) };
++        let keys: Vec<_> = [0, 4, 1_u64 << 28, (1_u64 << 32) - 32].into_iter()
++            .flat_map(|offset| (1..=4).flat_map(move |id| [0, 1, 2, 10].map(|kind| (id, offset, kind))))
++            .collect();
++        for (i, &(id, offset, kind)) in keys.iter().enumerate() {
++            assert_eq!(t.place(id, offset, kind), Some(i as u64 * u64::from(SLOT)));
++        }
++        for (i, &(id, offset, kind)) in keys.iter().enumerate().rev() {
++            assert_eq!(t.place(id, offset, kind), Some(i as u64 * u64::from(SLOT)));
++            assert_eq!(memory[4 + i * 4], batch::job((id - 1) as u32, kind, 2));
++        }
++        assert_eq!(memory[0] as usize, keys.len());
++    }
++
+     /// A batch clamps records exactly as the clamp of one execution does, of
+     /// any kind, sensible or not; they are added to its table after the pass
+     /// was recorded; it charges each as often as it is read.
+diff --git a/crates/victory-gpu/src/indirect/batch.rs b/crates/victory-gpu/src/indirect/batch.rs
+index d4f192d..ad14e54 100644
+--- a/crates/victory-gpu/src/indirect/batch.rs
++++ b/crates/victory-gpu/src/indirect/batch.rs
+@@ -185,6 +185,7 @@ pub(crate) fn words(kind: u32) -> Option<u32> {
+ }
+ 
+ /// A job's first word.
++#[cfg(test)]
+ pub(crate) fn job(source: u32, kind: u32, times: u32) -> u32 {
+     source | (kind << 4) | (words(kind).unwrap_or(0) << 8) | (times << 16)
+ }
+@@ -202,8 +203,8 @@ pub(crate) struct Table {
+     sources: [u64; SOURCES],
+     /// How many executions each job is charged for so far.
+     times: Vec<u32>,
+-    /// The job of a record (source, offset, kind).
+-    known: std::collections::HashMap<(u32, u32, u32), u32>,
++    /// The job of a record, keyed by its aligned offset, source and kind.
++    known: std::collections::HashMap<u64, u32, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
+ }
+ 
+ impl Table {
+@@ -224,30 +225,45 @@ impl Table {
+     /// there is none. `None` if the pass cannot read that copy or has no
+     /// room for another job.
+     pub(crate) fn place(&mut self, id: u64, offset: u64, kind: u32) -> Option<u64> {
++        use std::collections::hash_map::Entry;
++
+         let source = self.sources.iter().position(|&s| s == id)? as u32;
+         let offset = u32::try_from(offset).ok().filter(|o| o.is_multiple_of(4))?;
+-        offset.checked_add(words(kind)? * 4)?;
+-        let key = (source, offset, kind);
++        let words = words(kind)?;
++        offset.checked_add(words * 4)?;
++        // Four sources fit in the aligned offset's low bits; kinds fit in a nibble.
++        let key = (u64::from(offset | source) << 4) | u64::from(kind);
+         let table = self.at as *mut u32;
+         let place = |i: u32| u64::from(self.base + i * SLOT);
+-        if let Some(&i) = self.known.get(&key)
+-            && self.times[i as usize] < TIMES
+-        {
+-            self.times[i as usize] += 1;
+-            // SAFETY: the job's own word of the table ([`Table::new`]).
+-            unsafe { table.add(4 + 4 * i as usize).write_volatile(job(source, kind, self.times[i as usize])) };
+-            return Some(place(i));
+-        }
+         let i = self.times.len() as u32;
+-        if i == JOBS {
+-            return None;
++        let header = source | (kind << 4) | (words << 8);
++        match self.known.entry(key) {
++            Entry::Occupied(mut e) => {
++                let old = *e.get();
++                let times = &mut self.times[old as usize];
++                if *times < TIMES {
++                    *times += 1;
++                    // SAFETY: the job's own word of the table ([`Table::new`]).
++                    unsafe { table.add(4 + 4 * old as usize).write_volatile(header | (*times << 16)) };
++                    return Some(place(old));
++                }
++                if i == JOBS {
++                    return None;
++                }
++                e.insert(i);
++            }
++            Entry::Vacant(e) => {
++                if i == JOBS {
++                    return None;
++                }
++                e.insert(i);
++            }
+         }
+         self.times.push(1);
+-        self.known.insert(key, i);
+         // SAFETY: inside the table: fewer than [`JOBS`] jobs before it.
+         unsafe {
+             let to = table.add(4 + 4 * i as usize);
+-            to.write_volatile(job(source, kind, 1));
++            to.write_volatile(header | (1 << 16));
+             to.add(1).write_volatile(offset);
+             to.add(2).write_volatile(self.base + i * SLOT);
+             to.add(3).write_volatile(0);
+@@ -295,3 +311,83 @@ pub(super) fn record(
+         l.ResourceBarrier(&[after]);
+     }
+ }
++
++#[cfg(test)]
++mod cpu_bench {
++    use super::*;
++    use std::{collections::HashMap, hint::black_box, time::Instant};
++
++    // Reference writer before the packed key. Inputs here are already valid.
++    fn legacy(memory: &mut [u32], calls: &[(u64, u64, u32)]) {
++        let sources = [1, 2, 3, 4];
++        let mut times = Vec::<u32>::new();
++        let mut known = HashMap::new();
++        // SAFETY: the test always supplies a whole table.
++        unsafe { memory.as_mut_ptr().write_volatile(0) };
++        for &(id, offset, kind) in calls {
++            let source = sources.iter().position(|&s| s == id).unwrap() as u32;
++            let offset = u32::try_from(offset).ok().filter(|o| o.is_multiple_of(4)).unwrap();
++            offset.checked_add(words(kind).unwrap() * 4).unwrap();
++            let key = (source, offset, kind);
++            if let Some(&i) = known.get(&key) && times[i as usize] < TIMES {
++                times[i as usize] += 1;
++                // SAFETY: each job in these inputs fits in the test table.
++                unsafe { memory.as_mut_ptr().add(4 + 4 * i as usize).write_volatile(job(source, kind, times[i as usize])) };
++                black_box(Some(u64::from(i * SLOT)));
++                continue;
++            }
++            let i = times.len() as u32;
++            times.push(1);
++            known.insert(key, i);
++            // SAFETY: each job in these inputs fits in the test table.
++            unsafe {
++                let ptr = memory.as_mut_ptr();
++                let to = ptr.add(4 + 4 * i as usize);
++                to.write_volatile(job(source, kind, 1));
++                to.add(1).write_volatile(offset);
++                to.add(2).write_volatile(i * SLOT);
++                to.add(3).write_volatile(0);
++                ptr.write_volatile(i + 1);
++            }
++            black_box(Some(u64::from(i * SLOT)));
++        }
++    }
++
++    fn packed(memory: &mut [u32], calls: &[(u64, u64, u32)]) {
++        assert!(memory.len() * 4 >= TABLE as usize);
++        // SAFETY: the test slice backs the whole upload table for this call.
++        let mut table = unsafe { Table::new(memory.as_mut_ptr().cast(), 0, [1, 2, 3, 4]) };
++        for &(id, offset, kind) in calls {
++            black_box(table.place(id, offset, kind));
++        }
++    }
++
++    #[test]
++    #[ignore = "CPU timing, no game or GPU required"]
++    fn indirect_batch_cpu_cost() {
++        for unique in [1, 24, 48] {
++            let calls: Vec<_> = (0..48_u64).map(|i| {
++                let k = i % unique;
++                (k % 4 + 1, k * 32, [0, 1, 2, 10][(k / 4 % 4) as usize])
++            }).collect();
++            let mut a = [0; TABLE as usize / 4];
++            let mut b = a;
++            legacy(&mut a, &calls);
++            packed(&mut b, &calls);
++            assert_eq!(a, b);
++            let mut times = [[0.0_f64; 9]; 2];
++            for round in 0..9 {
++                for variant in [round % 2, 1 - round % 2] {
++                    let start = Instant::now();
++                    for _ in 0..40_000 {
++                        if variant == 0 { legacy(black_box(&mut a), black_box(&calls)); }
++                        else { packed(black_box(&mut b), black_box(&calls)); }
++                    }
++                    times[variant][round] = start.elapsed().as_secs_f64() * 1e9 / (40_000 * calls.len()) as f64;
++                }
++            }
++            for t in &mut times { t.sort_by(f64::total_cmp); }
++            println!("{unique} unique / 48 calls: {:.1} -> {:.1} ns/call (median)", times[0][4], times[1][4]);
++        }
++    }
++}

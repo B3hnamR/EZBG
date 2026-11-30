@@ -1,0 +1,144 @@
+EZBG patch 0012: refused allocations asked again for up to 4 s (VICTORY_ALLOC_RETRY, release builds). Idea from klbf-lab 90c5967 (computermakemegta6, GPL-3.0); our code.
+
+diff --git a/crates/victory-gpu/src/alloc_retry.rs b/crates/victory-gpu/src/alloc_retry.rs
+new file mode 100644
+index 0000000..28c16f4
+--- /dev/null
++++ b/crates/victory-gpu/src/alloc_retry.rs
+@@ -0,0 +1,123 @@
++//! EZBG `VICTORY_ALLOC_RETRY` (on unless `0`): an allocation the system
++//! refuses (RAM and page file both full for a moment) is asked for again every
++//! 25 ms for up to 4 s before the process gives up. Rust aborts on the first
++//! refusal ("memory allocation of N bytes failed"), although the layer's own
++//! sweeps give spare memory back within a second. Release builds only: the
++//! diagnostics builds install their counting allocator (`copystat`).
++//! Idea from klbf-lab 90c5967 (VIctory-BigCheese, computermakemegta6, GPL-3.0);
++//! this code is ours. Nothing here allocates or takes a lock.
++
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
++
++const TRIES: u32 = 160;
++const WAIT_MS: u64 = 25;
++
++/// 0 not read yet, 1 on, 2 off.
++static STATE: AtomicU8 = AtomicU8::new(0);
++/// Refusals met since the start, and those that a retry then served.
++pub(crate) static REFUSED: AtomicU64 = AtomicU64::new(0);
++pub(crate) static SERVED: AtomicU64 = AtomicU64::new(0);
++
++fn on() -> bool {
++    match STATE.load(Relaxed) {
++        1 => true,
++        2 => false,
++        _ => {
++            let off = switched_off();
++            STATE.store(if off { 2 } else { 1 }, Relaxed);
++            !off
++        }
++    }
++}
++
++/// Whether `VICTORY_ALLOC_RETRY` is `0`, read into a stack buffer (`std::env`
++/// would allocate inside the allocator).
++fn switched_off() -> bool {
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetEnvironmentVariableW(name: *const u16, buffer: *mut u16, size: u32) -> u32;
++    }
++    const NAME: [u16; 20] = {
++        let bytes = *b"VICTORY_ALLOC_RETRY\0";
++        let mut wide = [0u16; 20];
++        let mut i = 0;
++        while i < bytes.len() {
++            wide[i] = bytes[i] as u16;
++            i += 1;
++        }
++        wide
++    };
++    let mut value = [0u16; 8];
++    // SAFETY: a nul-terminated name and a buffer of the length given.
++    let n = unsafe { GetEnvironmentVariableW(NAME.as_ptr(), value.as_mut_ptr(), value.len() as u32) };
++    n == 1 && value[0] == u16::from(b'0')
++}
++
++/// `again` every [`WAIT_MS`] until it gives memory, [`TRIES`] times at most.
++#[cold]
++#[inline(never)]
++fn retry(mut again: impl FnMut() -> *mut u8) -> *mut u8 {
++    if !on() {
++        return std::ptr::null_mut();
++    }
++    REFUSED.fetch_add(1, Relaxed);
++    for _ in 0..TRIES {
++        std::thread::sleep(std::time::Duration::from_millis(WAIT_MS));
++        let at = again();
++        if !at.is_null() {
++            SERVED.fetch_add(1, Relaxed);
++            return at;
++        }
++    }
++    std::ptr::null_mut()
++}
++
++/// The system's allocator, asked again on a refusal.
++pub(crate) struct Retrying;
++
++// SAFETY: every call goes to the system's allocator unchanged; a refused one
++// is only asked again (a refused realloc leaves the block as it was).
++unsafe impl GlobalAlloc for Retrying {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        // SAFETY: the caller's contract, passed on.
++        let at = unsafe { System.alloc(layout) };
++        if at.is_null() { retry(|| unsafe { System.alloc(layout) }) } else { at }
++    }
++
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        // SAFETY: the caller's contract, passed on.
++        let at = unsafe { System.alloc_zeroed(layout) };
++        if at.is_null() { retry(|| unsafe { System.alloc_zeroed(layout) }) } else { at }
++    }
++
++    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
++        // SAFETY: the caller's contract, passed on.
++        unsafe { System.dealloc(at, layout) };
++    }
++
++    unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        // SAFETY: the caller's contract, passed on.
++        let moved = unsafe { System.realloc(at, layout, size) };
++        if moved.is_null() { retry(|| unsafe { System.realloc(at, layout, size) }) } else { moved }
++    }
++}
++
++#[global_allocator]
++static HEAP: Retrying = Retrying;
++
++#[cfg(test)]
++mod tests {
++    /// A refusal is asked again until it is served; the switch name fits.
++    #[test]
++    fn a_refusal_is_asked_again() {
++        let mut left = 3;
++        let mut slot = 0u8;
++        let at = super::retry(|| {
++            left -= 1;
++            if left == 0 { &raw mut slot } else { std::ptr::null_mut() }
++        });
++        assert_eq!(at, &raw mut slot);
++        assert!(super::SERVED.load(std::sync::atomic::Ordering::Relaxed) >= 1);
++    }
++}
+diff --git a/crates/victory-gpu/src/lib.rs b/crates/victory-gpu/src/lib.rs
+index ae08b6e..b39f988 100644
+--- a/crates/victory-gpu/src/lib.rs
++++ b/crates/victory-gpu/src/lib.rs
+@@ -24,6 +24,8 @@ mod compose;
+ pub mod console;
+ #[cfg(all(windows, feature = "diagnostics"))]
+ mod copystat;
++#[cfg(all(windows, not(feature = "diagnostics")))]
++mod alloc_retry;
+ #[cfg(all(windows, feature = "diagnostics"))]
+ mod faultbook;
+ #[cfg(windows)]
