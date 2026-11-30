@@ -316,7 +316,7 @@ function Get-ProfileSwitches([string]$Profile) {
             $s.VICTORY_TEXTURE_ROOM_PERCENT = '92'
             $s.VICTORY_AMBIENT = 'constant:0.8'
         }
-        default { throw "unknown profile '$Profile' (safe, balanced, max, rt, diag, handheld, mf, mffast, mfq, mfrt, fh, fhsafe)" }
+        default { throw ("unknown profile '{0}' (known: {1})" -f $Profile, ((Get-ProfileList).Keys -join ', ')) }
     }
     return $s
 }

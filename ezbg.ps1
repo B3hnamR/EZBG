@@ -82,10 +82,13 @@ and keeps evidence of every run (log, samples, HUD recording, HTML report).
   ezbg report [-Run name]     HTML report of the newest run (or the one named)
   ezbg hud [-Detailed]        preview the in-game HUD with made-up numbers
   ezbg bench a,b              two sources, same profile, one after the other
-  ezbg clean [-All]           list caches; -All also removes sources and builds
+  ezbg clean [-All]           list caches; -All also removes sources and target dirs
+                              (builds, pin receipts and runs are kept)
 
-Sources: vnv (VIctory-NVIDIA), foxhound, megafork.
-Profiles: fh (default on foxhound), fhsafe, vn (default on vnv), mf (on megafork), safe, balanced, max, rt, diag, handheld.
+Sources (toolkit.json): vnv (VIctory-NVIDIA, default), foxhound, megafork, cool_fox,
+                        belobug, p1nkman, anyxboxx, vice_tay, vitria, klbf.
+Profiles: vn (default on vnv), fh (default on foxhound), fhsafe, mf (on megafork), mffast,
+          mfq, mfrt, safe, balanced, max, rt, diag, handheld.
 The launcher writes %LOCALAPPDATA%\victory\victory-settings.txt, the same file
 the game's F1 menu saves: console, DLSS, frame generation and lighting there
 and in the game are one choice. -Resolution is the height the megafork renders
