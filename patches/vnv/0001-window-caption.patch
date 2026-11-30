@@ -1,10 +1,10 @@
 EZBG vnv 0001: VICTORY_CAPTION replaces the window title (the frame rate still follows; the HUD reads it).
 
 diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
-index 7959e73a..7d303c85 100644
+index 221797aa..fc70f571 100644
 --- a/crates/victory-gpu/src/host.rs
 +++ b/crates/victory-gpu/src/host.rs
-@@ -14296,13 +14296,18 @@ impl Meter {
+@@ -16679,13 +16679,18 @@ impl Meter {
              // SAFETY: a window handle and a buffer of that length.
              let n = unsafe { InternalGetWindowText(hwnd, &mut buffer) };
              buffer.truncate(n.max(0) as usize);
@@ -25,7 +25,7 @@ index 7959e73a..7d303c85 100644
          };
          let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
          text.push(0);
-@@ -17359,3 +17364,14 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at
+@@ -20629,3 +20634,14 @@ void main(uint3 tid : SV_DispatchThreadID) {
      }
  }
  

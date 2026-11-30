@@ -240,27 +240,43 @@ function Get-ProfileSwitches([string]$Profile) {
                 VICTORY_MOUSE_SPEED = '300'
             }
         }
-        'vn' {
-            # trustno1-coder/VIctory-NVIDIA main (55d06914): its own tested set from
-            # scripts/play-foxhound.ps1 (Series S, DLSS off), plus EZBG's measured extras.
-            # Differences from fh, as VIctory-NVIDIA measured: no VICTORY_RELAY (as fast
-            # off on an RTX 5070 Ti, fewer frames over 50 ms; skin missing with it on an
-            # RTX 5070 Laptop), no CARD_AWAKE (held a menu back), texture levels on
-            # demand ('auto'), small pool on, the memory stack (unused texture slots
-            # given back, old allocators made anew, small buffers packed).
-            $s = [ordered]@{
-                VICTORY_LOG = 'info'
-                # EZBG, measured on foxhound: faces drawn with deferred lists, fewer lock waits
-                VICTORY_WRITE_SKIP = '0'; VICTORY_FAULT_UNLOCKED = '1'
-                VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
-                VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'
-                # EZBG: the cap on the card's copies of title buffers comes from Get-AutoTuning
-                # below, scaled to the card (measured on the RTX 3080 10 GB: runs 065847, 070559,
-                # 071802); see CardBuffersMb there. Pinned here it would override that scaling.
-                VICTORY_CARD_BUFFERS_MIN_KB = '64'
-                VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
-                VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
-                VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+            'vn' {
+                # trustno1-coder/VIctory-NVIDIA main: its own tested set from
+                # scripts/play-foxhound.ps1 (Series S, DLSS off), plus EZBG's measured extras.
+                # Differences from fh, as VIctory-NVIDIA measured: no VICTORY_RELAY (as fast
+                # off on an RTX 5070 Ti, fewer frames over 50 ms; skin missing with it on an
+                # RTX 5070 Laptop), no CARD_AWAKE (held a menu back), texture levels on
+                # demand ('auto'), small pool on, the memory stack (unused texture slots
+                # given back, old allocators made anew, small buffers packed).
+                $s = [ordered]@{
+                    VICTORY_LOG = 'info'
+                    # EZBG: the set VIctory-NVIDIA's `victory play` applies by default since
+                    # its release v2026.11.30.01 (apps/victory/src/play.rs SETTINGS). `victory
+                    # run`, which EZBG uses, does not read that file, so it is carried here.
+                    # Upstream's measurement (RTX 5070, Series X, native 1440p): 15.7 fps
+                    # without it, 17.4-18.4 with it, lowest dips 13-16 instead of 9.
+                    # Copy-back by memory class (#3838): write-combined, coherent, CPU-only
+                    # and unknown memory still get shader writes back; the rest stay on the
+                    # card. MIN_BYTES 1024 keeps small results the title reads (exposure)
+                    # coming back. Not used under hardware ray tracing (vnv checks itself).
+                    VICTORY_CARD_ALL = '1'; VICTORY_UAV_FOLD = '1'; VICTORY_WAIT_SHARE = '1'; VICTORY_QUIET_WAITS = '1'
+                    VICTORY_COMPILE_MEMORY = '0'; VICTORY_TEXTURE_SOFT_MB = '3000'
+                    VICTORY_LAZY_COMPARE_MB = '64'; VICTORY_LAZY_NARROW = '1'; VICTORY_TABLE_SAME = '1'; VICTORY_CARD_CPU_FILE = '1'
+                    VICTORY_UNIFIED_BACK = 'wc,coherent,cpu-only,unknown'
+                    # EZBG, measured on foxhound: faces drawn with deferred lists, fewer lock waits
+                    VICTORY_WRITE_SKIP = '0'; VICTORY_FAULT_UNLOCKED = '1'
+                    VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
+                    VICTORY_CARD_REHASH_RUNS = '1'; VICTORY_JOIN_COPIES = '1'; VICTORY_CARD_STEPS = '2'
+                    # EZBG: the cap on the card's copies of title buffers comes from Get-AutoTuning
+                    # below, scaled to the card (measured on the RTX 3080 10 GB: runs 065847, 070559,
+                    # 071802); see CardBuffersMb there. Pinned here it would override that scaling.
+                    VICTORY_CARD_BUFFERS_MIN_KB = '64'
+                    VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
+                    VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
+                    # WC_NO_BACK is the master switch; the three after it are the release's
+                    # modifiers of it (copies in the PC's memory too, WC pieces of any copy,
+                    # and the floor in bytes, which takes precedence over MIN_KB).
+                    VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_PC = '1'; VICTORY_WC_PIECES = '2'; VICTORY_WC_NO_BACK_MIN_BYTES = '1024'
                 VICTORY_SOFT_VIEWS = 'copies'
                 VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
                 VICTORY_TEXTURE_STAGE_MS = '32'; VICTORY_LEVELS_ON_DEMAND = 'auto'

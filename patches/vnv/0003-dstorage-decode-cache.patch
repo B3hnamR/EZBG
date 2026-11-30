@@ -1,10 +1,10 @@
 EZBG vnv 0003: VICTORY_DSTORAGE_CACHE_MB: decoded DirectStorage results kept and copied again (idea klbf-lab ca67a9d / kroeeee-eeee, GPL-3.0; our sharded code).
 
 diff --git a/crates/victory-hle/src/modules/dstorage.rs b/crates/victory-hle/src/modules/dstorage.rs
-index 7a205125..3619994e 100644
+index 20fc1ede..0ce6728a 100644
 --- a/crates/victory-hle/src/modules/dstorage.rs
 +++ b/crates/victory-hle/src/modules/dstorage.rs
-@@ -202,7 +202,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
+@@ -203,7 +203,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
      let file = unsafe { std::fs::File::from_raw_handle(handle) };
      let files = Files::new(file, Io::chosen());
      let path = kept.encode_utf16().collect();
@@ -13,7 +13,7 @@ index 7a205125..3619994e 100644
      let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), file);
      if stream_log::on() {
          stream_log::line(format_args!("F\t{:x}\t{kept}", file as usize));
-@@ -405,6 +405,140 @@ struct File {
+@@ -419,6 +419,140 @@ struct File {
      name: String,
      /// The path as the title named it, for error records.
      path: Vec<u16>,
@@ -154,7 +154,7 @@ index 7a205125..3619994e 100644
  }
  
  /// The path of the file `request` reads from; empty for a request whose
-@@ -2133,6 +2267,23 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
+@@ -2415,6 +2549,23 @@ fn execute(request: &Request, landed: impl FnOnce()) -> Result<(), HRESULT> {
          return into_destination(request, size, |out| read_into(request, out).map(|()| size))
              .map_err(|hr| fail(hr, "copying"));
      }
@@ -177,8 +177,8 @@ index 7a205125..3619994e 100644
 +    }
      let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
      let source = read_source(request).map_err(|hr| fail(hr, "reading the source"))?;
-     // The console's order: zlib first, then BCPack.
-@@ -2144,11 +2295,20 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
+     landed();
+@@ -2427,11 +2578,20 @@ fn execute(request: &Request, landed: impl FnOnce()) -> Result<(), HRESULT> {
      } else {
          source
      };

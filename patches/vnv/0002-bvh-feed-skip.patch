@@ -1,10 +1,10 @@
 EZBG vnv 0002: VICTORY_BVH_FEED_SKIP (on unless 0): the 41 compute programs that only feed the ray-tracing structure builder are dropped while it is off (list from ScarlettPort #399, GPL-3.0; our code, direct and indirect dispatches).
 
 diff --git a/crates/victory-gpu/src/draw.rs b/crates/victory-gpu/src/draw.rs
-index 9bf48809..8c3c0826 100644
+index 9ad49c46..9fbe8efe 100644
 --- a/crates/victory-gpu/src/draw.rs
 +++ b/crates/victory-gpu/src/draw.rs
-@@ -4704,6 +4704,10 @@ impl State {
+@@ -5064,6 +5064,10 @@ impl State {
              }
              return;
          }
@@ -15,7 +15,7 @@ index 9bf48809..8c3c0826 100644
          let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
              once!(
                  pipeline = format_args!("{:#x}", self.pipeline),
-@@ -6538,6 +6542,10 @@ impl State {
+@@ -6953,6 +6957,10 @@ impl State {
          if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
              return false;
          }
@@ -27,10 +27,10 @@ index 9bf48809..8c3c0826 100644
          const INDEXED: u32 = 1;
          const DISPATCH: u32 = 2;
 diff --git a/crates/victory-gpu/src/pipeline.rs b/crates/victory-gpu/src/pipeline.rs
-index fd41ce0f..c7a7eaff 100644
+index 46222dc8..6c314e02 100644
 --- a/crates/victory-gpu/src/pipeline.rs
 +++ b/crates/victory-gpu/src/pipeline.rs
-@@ -363,6 +363,52 @@ fn of_builder(shaders: &[Arc<Shader>]) -> bool {
+@@ -357,6 +357,56 @@ fn of_builder(shaders: &[Arc<Shader>]) -> bool {
          .is_some_and(|programs| programs.iter().any(victory_shader::spill::is_spilled))
  }
  
@@ -68,6 +68,10 @@ index fd41ce0f..c7a7eaff 100644
 +    let on = *ON.get_or_init(|| {
 +        std::env::var_os("VICTORY_BVH_FEED_SKIP").is_none_or(|v| v != "0")
 +            && std::env::var_os("VICTORY_BVH_BUILDER").is_none_or(|v| v != "1")
++            // Hardware ray tracing (vnv v2026.11.30.01, VICTORY_HW_RT) builds its
++            // DXR structures from the geometry these programs skin and unpack, and
++            // forces VICTORY_BVH_BUILDER to 0 at load: with it on nothing is skipped.
++            && !crate::hwrt::requested()
 +    });
 +    if !(on && !this.is_null() && pipeline(this).feeds) {
 +        return false;
@@ -83,7 +87,7 @@ index fd41ce0f..c7a7eaff 100644
  /// `VICTORY_BVH_QUARANTINE=1`: what the structure builder's stages store
  /// stays in the host's copies and is not copied back into title memory. A
  /// check for a first run of the whole builder: a stage that stores where
-@@ -523,6 +569,9 @@ struct Pipeline {
+@@ -538,6 +588,9 @@ struct Pipeline {
      /// One of the ray-tracing structure builder's ([`Builder`]).
      #[cfg(windows)]
      builder: bool,
@@ -93,7 +97,7 @@ index fd41ce0f..c7a7eaff 100644
      /// Process-local creation ID for correlating a trace across pointer reuse.
      #[cfg(windows)]
      trace_creation: u64,
-@@ -743,6 +792,8 @@ fn hand_out(
+@@ -758,6 +811,8 @@ fn hand_out(
          masked: OnceLock::new(),
          #[cfg(windows)]
          builder,
