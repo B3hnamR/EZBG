@@ -1665,3 +1665,29 @@ Not foxhound's and not needed: its launcher tiers (our profile scales by card), 
 
 Order if ported: 4 and 2 are small and safe. 3 is the one to measure. 1 is the prize
 and the risk, on its own, with the shaders re-translated and a frame comparison.
+### 2026-11-30 - Re-pin built: vnv c71899d9 (v2026.11.30.01), patches 0001-0005
+state\builds\vnv-c71899d9-release.exe, SHA-256
+9F25B1F9E30CC34BF12615E84D8E75EE42A2FEA62AE1CD44E06CD5D500002C62, 15.9 MB,
+built 19:51 in 6.8 min (fat LTO, one codegen unit, rustc 1.98.1 MSVC via the shim).
+abi-check.ps1 on the release tree: device 45/45, queue 10/10, list 57/65 with the same
+8 slots at the known newer-title shift. 41 PRs and DXR moved no vtable.
+This exe is the 5-patch baseline: the build read the tree before 0006 and 0007 were
+written. The shipped exe is the next build, with all seven.
+Two lessons: a build tied to the conversation died silently in the final LTO link
+(no error, no exe, its cargo children gone, the shell orphaned): build detached
+(Start-Process, own log). And `ezbg build` applies patches with a plain `git apply`,
+so a patch that only goes on with --3way (0003 did, after the release moved fn execute
+417 lines) must be regenerated, not left to the fuzz.
+### 2026-11-30 - The shipped build: vnv c71899d9 with all seven patches
+state\builds\vnv-c71899d9-release.exe, SHA-256
+7FD36451C4E2A4BEC900E9C7E968F101642097FE2358D8698C658B8B88204518, 15.9 MB, built 19:58
+in 5.8 min. The log shows all seven applied (0001-0005 refit, 0006 the fourth particle
+emitter, 0007 wide_threads once). This replaces the 5-patch baseline (9F25B1F9...,
+kept in the record above for the comparison if a bench ever needs it).
+### 2026-11-30 - prepare on the new pin
+`ezbg prepare vnv` at 20:03:58: 25,789 shaders in the cache, 132 s. 196 do not translate:
+195 are a container without a vertex, pixel, compute or mesh program, one is a lane mask
+holding lanes elsewhere read as data. Whether the old pin had the same 196 was not checked.
+Pipelines are made on first use; `ezbg warm` builds the used ones after a run. No run of
+this build yet: its first bench against the 17 fps baseline (run 20261130-070849-vn)
+waits for the user.
