@@ -19,12 +19,12 @@ and applies only the profile below.
 | `paths.runs` | `<work>\runs` | receipts |
 | `paths.cargo_target` | `D:\g6t` | short build dir; long paths break `blake3`/`ml64` |
 | `paths.game_dir` | `D:\ABDM\GTA6` | the dump; `game_scarlett_master.exe` lives here |
-| `default_source` | `cool_fox` | what `play`/`build` use without `-Source` |
-| `thresholds.vram_free_mib_min` | 8600 | refuse to start below this free VRAM |
+| `default_source` | `vnv` | what `play`/`build` use without `-Source` |
+| `thresholds.vram_free_mib_min` | 8600 | warn below this free VRAM (doctor names the GPU apps); a run starts all the same |
 | `thresholds.commit_free_gib_min` | 33 | refuse to start below this free commit |
 | `thresholds.disk_free_gib_min` | 40 | refuse to build below this free disk |
 | `thresholds.driver_min` | 566.36 | warn below this driver |
-| `thresholds.tdr_delay_min` | 30 | warn below this `TdrDelay` |
+| `thresholds.tdr_delay_min` | 30 | refuse to start below this `TdrDelay` (Windows' default is 2 s) |
 | `thresholds.pagefile_d_gib_min` | 32 | warn below this `D:` pagefile |
 
 `sync -Latest` rewrites `sources.<name>.pin` in this file. Keep the file if you
@@ -35,19 +35,35 @@ fork EZBG; a pin is a promise that the reviewed bytes are the built bytes.
 | Profile | Switch set | Notes |
 |---|---|---|
 | `safe` | `RELAY=1`, `CARD_STEPS=0`, `UPLOAD_AHEAD=0`, `PORT_CBV=0`, `PORT_CONSTANTS=0`, `TEXTURE_NO_WAIT=0`, `TEXTURE_ROOM_PERCENT=90`, `AMBIENT=0`, 1080p, `DRED=full` | least concurrency, most checks |
-| `balanced` | base + `PORT_CONSTANTS=1`, `PORT_CBV=1`, `UPLOAD_AHEAD=1`, `LEVELS_ON_DEMAND=1`, `AMBIENT_AIR=1.2`, 1440p, scale 0.667, 30/s | default |
-| `max` | `balanced` + scale 0.8, `FRAME_INTERVAL_MS=16.667`, `CARD_WINDOWS_MB=768`, `WINDOWS_BAR_MB=256`, `TEXTURE_STAGE_MB` auto, `PIPELINE_WORKERS` auto | needs headroom |
+| `balanced` | base + `PORT_CONSTANTS=1`, `PORT_CBV=1`, `UPLOAD_AHEAD=1`, `LEVELS_ON_DEMAND=1`, `AMBIENT_AIR=1.2`, 1440p, scale 0.667, 30/s | default on every source but vnv, foxhound and the megafork |
+| `max` | `balanced` + scale 0.8, `FRAME_INTERVAL_MS=16.667`, `CARD_WINDOWS_MB=768`, `WINDOWS_BAR_MB=256`, `TEXTURE_STAGE_MB=192`, `PIPELINE_WORKERS=8` | needs headroom |
 | `rt` | `BVH_BUILDER=1`, 1080p, scale 0.5, `AMBIENT=0`, `CARD_ROOM_FOR_TARGETS_MB=2048` | the title's rays |
 | `diag` | `LOG=info`, `DRED=full`, diag build | F3 panel is one key away |
 | `handheld` | 720p, scale 1, `CARD_BUFFERS_MB=256`, `TEXTURE_ROOM_PERCENT=92`, Series S | 4-8 GB |
-| `mf` | megafork measured set (play-nvidia.ps1 at 79f36b3): `THIN=0`, `JOIN_PARTS=8`, `UPLOAD_AHEAD=1`, `WIDE_BACK=1`, `TITLE_PRIORITIES=0`, Series S 1080p at 0.5, `OWN_UPSCALER=1`, `BVH_MISS=1`, `COMPOSE=1`, `DYNAMIC_SLOTS=524288`, `CARD_BUFFERS_MIN_MB=1`, `AMBIENT=0.8`, `AMBIENT_AIR=1.5`, `AMBIENT_MOST=2`, `NAN_SCRUB=1`, `PIPELINE_WAIT_MS=10000`, skip list on (diag build) | default on megafork |
+| `mf` | megafork measured set (play-nvidia.ps1 at 79f36b3): `THIN=0`, `JOIN_PARTS=8`, `UPLOAD_AHEAD=1`, `WIDE_BACK=1`, `TITLE_PRIORITIES=0`, Series S 1080p at 0.5, `OWN_UPSCALER=1`, `BVH_MISS=1`, `COMPOSE=1`, `DYNAMIC_SLOTS=524288`, `CARD_BUFFERS_MIN_MB=1`, `AMBIENT=0.8`, `AMBIENT_AIR=1.5`, `AMBIENT_MOST=1`, `NAN_SCRUB=1`, `PIPELINE_WAIT_MS=10000`, skip list on (diag build) | default on megafork |
 | `mffast` | `mf` with `THIN=1` (deferred list recording) | A/B only: faster on some cards, can wash the 3D scene white on NVIDIA (7900XTX fork issues 112, 62) |
 | `mfq` | `mf` with `RELAY=1`, `CARD_STEPS=0`, `TEXTURE_NO_WAIT=0` | no stretched bodies, no rainbow skin |
 | `mfrt` | `mf` with the skip list off, keeping the ray-tracing passes | bounce light, slower |
 
-Auto tuning overrides the card-budget values on every run from the measured
-VRAM: card buffers 256 / 384 / 512 / 1024 / 1536 MiB by class, texture room 92
-to 94 %, snapshots 128 or 256 MiB, target room 2 or 3 GiB, workers 6 or 8.
+Auto tuning fills the card-budget values first, from the measured VRAM: card
+buffers a third of the card's memory, in 128 MiB steps and never more than
+3072 MiB (3072 on 10 GB and up, 2688 on 8 GB, 2048 on 6 GB); snapshots 128 or
+256 MiB; target room 2 or 3 GiB. A profile that pins one of those keys wins
+over it, and a run's `-Set` wins over both. Texture room and pipeline workers
+are not auto-tuned.
+
+Who gets the scaled card-buffer value, in practice:
+
+| Profiles | Card buffers |
+|---|---|
+| `vn`, `fh`, `fhsafe` | no pin. `vn` gets the scaled value (3072 on a 10 GB card, measured there: 8 fps at the old 512, 17 at 3072); `fh*` skip auto tuning, and foxhound does not use the switch |
+| `safe`, `balanced`, `max`, `rt`, `diag` | pinned at 512, whatever the card |
+| `mf`, `mffast`, `mfq`, `mfrt` | pinned at 1024 |
+| `handheld` | pinned at 256 |
+
+The 512 and 1024 were set before the 10 GB measurement and were not measured
+on that card for those sources; `-Set @{VICTORY_CARD_BUFFERS_MB=3072}` tries
+the scaled value on any profile.
 
 ## Runtime switches EZBG sets
 

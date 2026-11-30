@@ -282,15 +282,18 @@ Sources: `vnv` (**default**), `foxhound`, `megafork`, `cool_fox`, `belobug`, `p1
   (commit-aware staging and RAM caches, a prelude pool that stops a ~4.4 GB
   growth) and the texture-room default by card budget.
 - A pin verifier: every build proves `HEAD` equals the reviewed commit and
-  refuses a moved or dirty tree.
+  refuses a moved tree; a dirty one (uncommitted local changes) is warned about
+  and listed in the log, and the build goes on.
 - One patch, `patches/cool_fox/0001-texture-room-by-card-budget.patch`: the
   default texture-room line follows the card's local budget (94 % at 12 GiB and
   below, 90 % above) instead of a flat 90 %, so a 10 GB card keeps the room the
   card copies of title buffers need. The switch still overrides it.
 - Profiles per source: the megafork's measured set, and the cool_fox set that
   keeps `THIN`/`JOIN_PARTS` off, capped at 1440p and 2/3 scale.
-- Preflight that refuses to start at 10 GB of free commit, a 2-second TDR delay
-  or a missing title DLL, instead of failing an hour later in the world.
+- Preflight that refuses to start at under 33 GB of free commit, a TDR delay
+  under 30 s or a missing title DLL, instead of failing an hour later in the
+  world. Low free video memory (under 8.6 GB) and an old driver are warnings:
+  which apps to close is your call, and the doctor names them.
 - The HUD, the receipts, the profile A/B and the revertible machine fixes.
 
 ## Troubleshooting
