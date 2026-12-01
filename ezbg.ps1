@@ -241,7 +241,7 @@ function Invoke-Prepare([string]$Name) {
     # The DXIL validator EZBG fetched (scripts\get-dxc.ps1), for the pipeline pass.
     $dxcDir = Join-Path (Get-Path2 'work') 'sdk\dxc'
     if (Test-Path -LiteralPath $dxcDir) {
-        $v = Get-ChildItem $dxcDir -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        $v = Get-ChildItem $dxcDir -Directory | Where-Object { $_.Name -match '^\d+\.\d+(\.\d+){0,2}$' } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         if ($v) { $env:VICTORY_DXIL = Join-Path $v.FullName 'dxil.dll' }
     }
     Write-Head "translate every shader into the cache ($jobsN jobs, $($x.Profile) build)"
@@ -420,7 +420,18 @@ function Open-Report {
         if (-not (Test-Path -LiteralPath $meta)) { Write-Log "no summary or meta in $dir" 'warn'; return }
         $m = Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
         Write-Log 'no summary yet (EZBG was closed before the game); rebuilding it from the logs' 'info'
-        $null = New-RunSummary $dir $m.profile $m.source $m.exe -1 0
+        $mins = 0.0
+        foreach ($csvName in 'hud.csv', 'samples.csv') {
+            $csvPath = Join-Path $dir $csvName
+            if (Test-Path -LiteralPath $csvPath) {
+                $lastRow = @(Import-Csv -LiteralPath $csvPath -Delimiter ';' -ErrorAction SilentlyContinue | Select-Object -Last 1)
+                $tVal = 0.0
+                if ($lastRow.Count -and $lastRow[0].PSObject.Properties['t_s'] -and [double]::TryParse([string]$lastRow[0].t_s, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$tVal)) {
+                    $mins = [math]::Round($tVal / 60.0, 2); break
+                }
+            }
+        }
+        $null = New-RunSummary $dir $m.profile $m.source $m.exe -1 $mins
     }
     $html = New-RunReport $dir
     $s = Get-RunSummary $dir

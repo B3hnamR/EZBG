@@ -575,7 +575,8 @@ $form.Add_Paint({
         }
         $g.DrawString('LIMIT', $F.SmallB, $B.Dim, $pad, ($qy + $qh + 5))
         $g.DrawString($verdict, $F.Num, $vc, ($pad + 46), ($qy + $qh + 4))
-        if ($S.VramMax -gt 0 -and $S.Vram -ge $S.VramMax * 0.97) { $g.DrawString('video memory full', $F.Small, $B.Bad, ($pad + 46), ($qy + $qh + 19)); $g.DrawString($help, $F.Small, $B.Dim, ($pad + 150), ($qy + $qh + 19)) }
+        $vramFull = ($S.VramMax -gt 0 -and $S.Vram -ge $S.VramMax * 0.97) -or ($S.Shared -ge 2048)
+        if ($vramFull) { $g.DrawString('video memory full', $F.Small, $B.Bad, ($pad + 46), ($qy + $qh + 19)); $g.DrawString($help, $F.Small, $B.Dim, ($pad + 150), ($qy + $qh + 19)) }
         else { $g.DrawString($help, $F.Small, $B.Dim, ($pad + 46), ($qy + $qh + 19)) }
     }
 
@@ -596,7 +597,7 @@ $form.Add_Paint({
             'F8 auto-Enter   F9 corner   F10 hide   F11 detail   F12 shot'
         )
         $ly = $dy + 6
-        foreach ($l in $lines) { $g.DrawString($l, $F.Num, $(if ($l -like 'F9*') { $B.Dim } else { $B.Ink2 }), $pad, $ly); $ly += 15 }
+        foreach ($l in $lines) { $g.DrawString($l, $F.Num, $(if ($l -like 'F8*') { $B.Dim } else { $B.Ink2 }), $pad, $ly); $ly += 15 }
     }
 })
 
@@ -609,7 +610,7 @@ function Read-Caption {
     }
     $cap = [HudWin]::Caption($GamePid)
     if (-not $cap) { return $false }
-    $m = [regex]::Match($cap, '(\d+(?:\.\d+)?) fps(?: frame gen (\d+(?:\.\d+)?) fps)? (\d+(?:\.\d+)?) ms/frame (\d+) draws')
+    $m = [regex]::Match($cap, '(\d+(?:\.\d+)?) fps(?: \(?frame gen (\d+(?:\.\d+)?) fps\)?)? (\d+(?:\.\d+)?) ms/frame (\d+) draws')
     if (-not $m.Success) { return $false }
     # vnv's caption under FSR 3 / DLSS frame generation: "16 fps frame gen 32 fps". The
     # first number is the game's own frames (what the simulation and input run at), the

@@ -71,7 +71,10 @@ foreach ($card in @(@($realGpuName, 'this PC'), @('NVIDIA GeForce RTX 5070', 'RT
             # the reserve only for a DLSS generator that can actually run (resource.rs room_line_for)
             $wantReserve = $dlssFgHere -and ($t -eq 'dlss' -or $t -eq 'auto')
             Check (($r.Contains('VICTORY_FRAMEGEN_ROOM_RESERVE')) -eq $wantReserve) "$tag room reserve = $wantReserve (got $($r.Contains('VICTORY_FRAMEGEN_ROOM_RESERVE')))"
-            if ($wantReserve) { Check ($r['VICTORY_TEXTURE_ROOM_PERCENT'] -eq '80') "$tag reserve leaves 80 % to textures" }
+            if ($wantReserve) {
+                $wantPct = if ([int]$x -gt 2) { '74' } else { '80' }
+                Check ($r['VICTORY_TEXTURE_ROOM_PERCENT'] -eq $wantPct) "$tag reserve leaves $wantPct % to textures (got '$($r['VICTORY_TEXTURE_ROOM_PERCENT'])')"
+            }
         }
     }
 }
@@ -203,9 +206,50 @@ foreach ($sc in $scenarios) {
     $vram = [int]((Get-Gpu).TotalMiB)
     Check ($env2['VICTORY_CARD_BUFFERS_MB'] -eq [string]([math]::Min(3072, [math]::Round($vram / 3 / 128) * 128))) "$($sc.name): CARD_BUFFERS_MB scaled to the card"
     Check (-not $env2.Contains('VICTORY_TEXTURE_ROOM_PERCENT') -and -not $env2.Contains('VICTORY_PIPELINE_WORKERS')) "$($sc.name): texture room and workers left to vnv's rules"
+    Check ($env2['VICTORY_ADVISOR_FIRST'] -eq '0' -and $env2['VICTORY_ADVISOR'] -eq '0') "$($sc.name): F2 advisor panel suppressed"
+    foreach ($rev in 'VICTORY_COMPILE_MEMORY', 'VICTORY_UNIFIED_BACK', 'VICTORY_WC_NO_BACK_PC', 'VICTORY_WC_PIECES', 'VICTORY_WC_NO_BACK_MIN_BYTES') {
+        Check (-not $env2.Contains($rev)) "$($sc.name): reverted .01 switch $rev omitted"
+    }
 }
 Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Remove-Item
 function global:Get-GpuName { param() $realGpuName2 }
+
+'=== Speed, Lighting, Picture, Mouse, and useMenu switches'
+$sw = New-State
+$sw | Add-Member -NotePropertyName earlyDepth -NotePropertyValue $false
+$sw | Add-Member -NotePropertyName noBack -NotePropertyValue $false
+$sw | Add-Member -NotePropertyName softViews -NotePropertyValue $false
+$sw | Add-Member -NotePropertyName texNoWait -NotePropertyValue $false
+$sw | Add-Member -NotePropertyName thin -NotePropertyValue $false
+$sw | Add-Member -NotePropertyName fog -NotePropertyValue '2'
+$sw.mouse = $false; $sw.dlssModel = 'k'; $sw.bvh = $true; $sw.ambient = '0.5'; $sw.shadowLift = '0.03'
+$rs = Get-RunSwitches $sw
+Check ($rs['VICTORY_EARLY_DEPTH'] -eq '0' -and $rs['VICTORY_WC_NO_BACK'] -eq '0' -and $rs['VICTORY_SOFT_VIEWS'] -eq '0' -and $rs['VICTORY_TEXTURE_NO_WAIT'] -eq '0' -and $rs['VICTORY_THIN'] -eq '0') 'speed switches pass =0 when unticked'
+Check ($rs['VICTORY_MOUSE'] -eq '0' -and $rs['VICTORY_MOUSE_CAPTURE'] -eq '0' -and $rs['VICTORY_MOUSE_WARP'] -eq '0') 'mouse off disables both foxhound and vnv camera switches'
+Check ($rs['VICTORY_DLSS_PRESET'] -eq 'k' -and $rs['VICTORY_BVH_BUILDER'] -eq '1' -and $rs['VICTORY_AMBIENT'] -eq '0.5' -and $rs['VICTORY_SHADOW_LIFT'] -eq '0.03' -and $rs['VICTORY_AMBIENT_AIR'] -eq '2') 'picture and lighting switches forwarded to run env'
+$mp = Get-MenuPairs $sw
+Check ($mp['VICTORY_AMBIENT_AIR'] -eq '2') 'Get-MenuPairs includes VICTORY_AMBIENT_AIR'
+
+$base = New-State
+$base | Add-Member -NotePropertyName useMenu -NotePropertyValue $true
+$menuMock = [ordered]@{ VICTORY_MENU_CONSOLE = 'series-x'; VICTORY_MENU_DLSS = 'balanced'; VICTORY_MENU_FRAMEGEN = '3'; VICTORY_MENU_FG_TYPE = 'dlss'; VICTORY_MENU_FPS = '120'; VICTORY_AMBIENT_AIR = '1' }
+$eff = Get-EffectiveState $base $menuMock
+Check ($eff['console'] -eq 'x' -and $eff['upscaler'] -eq 'balanced' -and $eff['fgx'] -eq '3' -and $eff['fgType'] -eq 'dlss' -and $eff['fps'] -eq '120' -and $eff['fog'] -eq '1') 'useMenu=true applies victory-settings.txt values'
+
+'=== HUD caption regex (with and without frame gen parens)'
+$hudText = [IO.File]::ReadAllText((Join-Path $root 'hud\hud.ps1'))
+$capLine = ($hudText -split "`n" | Where-Object { $_ -match '\[regex\]::Match\(\$cap,' } | Select-Object -First 1)
+if (-not $capLine) { throw 'hud.ps1 caption regex not found' }
+$capRx = [regex]::Match($capLine, "'([^']+)'").Groups[1].Value
+foreach ($sample in @(
+    'EZBG | 17 fps 58.8 ms/frame 4376 draws/frame',
+    'EZBG | 16 fps (frame gen 32 fps) 62.5 ms/frame 5800 draws/frame',
+    'EZBG | 16 fps frame gen 32 fps 62.5 ms/frame 5800 draws/frame'
+)) {
+    $cm = [regex]::Match($sample, $capRx)
+    Check ($cm.Success -and $cm.Groups[1].Value -eq '16' -or ($sample -like '*17 fps*' -and $cm.Success -and $cm.Groups[1].Value -eq '17')) "caption matches: $sample"
+    if ($sample -like '*frame gen*') { Check ($cm.Groups[2].Value -eq '32') "caption fg fps parsed: $sample" }
+}
 
 ''
 "{0} checks passed, {1} failed" -f $script:pass, $script:fail

@@ -123,7 +123,6 @@ function Test-Gates {
         $prefs = Get-MpPreference -ErrorAction Stop
         $excluded = @($prefs.ExclusionPath)
     } catch { }
-    $unsigned = @($paths | Where-Object { $_ -and -not ($excluded | Where-Object { $p = $_; Test-Path -LiteralPath $p; $_ -and (Test-Path -LiteralPath $_) -and ($_ -ieq $p -or $p.StartsWith($_)) }) })
     if (-not $defOn) {
         $gates += New-Gate 'exclusions' 'Defender exclusions' 'info' 'service off' $null
     } elseif ($excluded.Count -eq 0) {
@@ -180,7 +179,7 @@ function Test-Gates {
     $dxcDir = Join-Path (Get-Path2 'work') 'sdk\dxc'
     $dxc = $null; $dxil = $null; $dxcFrom = 'Windows SDK'
     if (Test-Path -LiteralPath $dxcDir) {
-        $v = Get-ChildItem $dxcDir -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+        $v = Get-ChildItem $dxcDir -Directory | Where-Object { $_.Name -match '^\d+\.\d+(\.\d+){0,2}$' } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
         if ($v -and (Test-Path -LiteralPath (Join-Path $v.FullName 'dxil.dll'))) {
             $dxc = Get-Item (Join-Path $v.FullName 'dxc.exe'); $dxil = Get-Item (Join-Path $v.FullName 'dxil.dll'); $dxcFrom = "EZBG sdk\dxc\$($v.Name)"
         }

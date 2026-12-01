@@ -24,6 +24,7 @@ $Defaults = [ordered]@{
     profile = 'vn'; console = 's'; resolution = ''; scale = ''; fps = '60'
     upscaler = 'game'; framegen = 'off'; hud = $true; mouse = $true; tearing = $true
     dscache = $true; portconst = $false; bench = 30; extra = ''
+    earlyDepth = $true; noBack = $true; softViews = $true; texNoWait = $true; thin = $true
     dlssModel = ''; fgType = 'auto'; fgx = '0'; sRes = '720'; xRes = '1440'
     bvh = $false; ambient = '0.8'; shadowLift = '0'; useMenu = $false; mfgUnlocker = '0'
     picCon = 's'; picDlss = 'off'; picFps = '60'; amb = '0.8'; slift = '0'; fog = '1.5'
@@ -93,12 +94,66 @@ function Reset-MenuSettings {
 }
 
 # ---- what a choice turns into -------------------------------------------------
+function Get-StateValue($s, [string]$name, $default) {
+    if ($s -is [System.Collections.IDictionary]) {
+        if ($s.Contains($name)) { return $s[$name] }
+        return $default
+    }
+    $p = $s.PSObject.Properties[$name]
+    if ($null -ne $p) { return $p.Value }
+    return $default
+}
+function Get-EffectiveState($s, [hashtable]$Menu = $null) {
+    $eff = [ordered]@{}
+    if ($s -is [System.Collections.IDictionary]) { foreach ($k in $s.Keys) { $eff[$k] = $s[$k] } }
+    else { foreach ($p in $s.PSObject.Properties) { $eff[$p.Name] = $p.Value } }
+    if (-not (Get-StateValue $eff 'useMenu' $false)) { return $eff }
+    if ($null -eq $Menu) { $Menu = Read-MenuSettings }
+    if (-not $Menu.Count) { return $eff }
+    if ($Menu.Contains('VICTORY_MENU_CONSOLE')) {
+        if ($Menu['VICTORY_MENU_CONSOLE'] -eq 'series-x') { $eff['console'] = 'x' }
+        elseif ($Menu['VICTORY_MENU_CONSOLE'] -eq 'series-s') { $eff['console'] = 's' }
+    }
+    if ($Menu.Contains('VICTORY_MENU_DLSS') -and $Menu['VICTORY_MENU_DLSS'] -in 'off', 'dlaa', 'quality', 'balanced', 'performance', 'ultraperformance') {
+        $eff['upscaler'] = if ($Menu['VICTORY_MENU_DLSS'] -eq 'off') { 'game' } else { [string]$Menu['VICTORY_MENU_DLSS'] }
+    }
+    if ($Menu.Contains('VICTORY_MENU_FRAMEGEN')) {
+        $fg = [string]$Menu['VICTORY_MENU_FRAMEGEN']
+        if ($fg -eq '1') { $eff['fgx'] = '2' }
+        elseif ($fg -match '^[02-6]$') { $eff['fgx'] = $fg }
+    }
+    if ($Menu.Contains('VICTORY_MENU_FG_TYPE') -and $Menu['VICTORY_MENU_FG_TYPE'] -in 'auto', 'dlss', 'fsr', 'fsr4') {
+        $eff['fgType'] = [string]$Menu['VICTORY_MENU_FG_TYPE']
+    }
+    if ($Menu.Contains('VICTORY_MENU_FPS') -and $Menu['VICTORY_MENU_FPS'] -match '^\d+$') {
+        $eff['fps'] = if ($Menu['VICTORY_MENU_FPS'] -eq '1000') { '0' } else { [string]$Menu['VICTORY_MENU_FPS'] }
+    }
+    if ($Menu.Contains('VICTORY_DLSS_PRESET')) { $eff['dlssModel'] = [string]$Menu['VICTORY_DLSS_PRESET'] }
+    if ($Menu.Contains('VICTORY_BVH_BUILDER')) { $eff['bvh'] = ($Menu['VICTORY_BVH_BUILDER'] -eq '1') }
+    if ($Menu.Contains('VICTORY_AMBIENT')) { $eff['ambient'] = [string]$Menu['VICTORY_AMBIENT'] }
+    if ($Menu.Contains('VICTORY_SHADOW_LIFT')) { $eff['shadowLift'] = [string]$Menu['VICTORY_SHADOW_LIFT'] }
+    if ($Menu.Contains('VICTORY_AMBIENT_AIR')) { $eff['fog'] = [string]$Menu['VICTORY_AMBIENT_AIR'] }
+    if ($Menu.Contains('VICTORY_MFG_UNLOCKER')) { $eff['mfgUnlocker'] = if ($Menu['VICTORY_MFG_UNLOCKER'] -eq '1') { '1' } else { '0' } }
+    $handled = 'VICTORY_DLSS_PRESET', 'VICTORY_BVH_BUILDER', 'VICTORY_AMBIENT', 'VICTORY_SHADOW_LIFT', 'VICTORY_AMBIENT_AIR', 'VICTORY_MFG_UNLOCKER'
+    $menuLines = @()
+    foreach ($k in $Menu.Keys) {
+        if ($k -like 'VICTORY_MENU_*' -or $k -in $handled) { continue }
+        if ([string]$Menu[$k] -ne '') { $menuLines += "$k=$($Menu[$k])" }
+    }
+    if ($menuLines.Count) {
+        $prevExtra = [string](Get-StateValue $eff 'extra' '')
+        $eff['extra'] = ($menuLines -join "`n") + $(if ($prevExtra) { "`n$prevExtra" } else { '' })
+    }
+    return $eff
+}
 function Get-RunSwitches($s) {
     $set = [ordered]@{}
     if ($s.upscaler -ne 'game') {
         $set.VICTORY_DLSS = '1'; $set.VICTORY_DLSS_MODE = $s.upscaler
         $dir = Get-StreamlineDir; if ($dir) { $set.VICTORY_STREAMLINE_DIR = $dir }
     }
+    $dlssModel = [string](Get-StateValue $s 'dlssModel' '')
+    if ($dlssModel) { $set.VICTORY_DLSS_PRESET = $dlssModel }
     # Frame generation, by the multiplier (fgx) and the type (fgType), as victory play
     # sets it (apps/victory/src/play.rs): DLSS's is asked of Streamline when the type
     # is auto or dlss (an RTX 40 or newer answers; on older cards vnv says so and the
@@ -110,20 +165,36 @@ function Get-RunSwitches($s) {
         if ($s.fgType -in 'auto', 'dlss', 'fsr4') { $set.VICTORY_FRAMEGEN = '1'; $set.VICTORY_FRAMEGEN_X = $times }
         if ($s.fgType -in 'auto', 'fsr') { $set.VICTORY_FSR_FRAMEGEN = '1'; $set.VICTORY_FRAMEGEN_X = $times }
         $ffx = Get-FidelityFxDir; if ($ffx) { $set.VICTORY_FIDELITYFX_DIR = $ffx }
-        # Room for the frame generator (victory play leaves it a fifth of the card),
-        # only for DLSS frame generation on a card that has it: vnv caps the texture
-        # line at 80 % only while a reserved generator is NOT available
+        # Room for the frame generator (victory play leaves it a fifth of the card, or
+        # 26 % above 2x), only for DLSS frame generation on a card that has it: vnv caps
+        # the texture line only while a reserved generator is NOT available
         # (resource.rs room_line_for), and on a card without DLSS frame generation
-        # that cap cost a third of the draws (run 20261130-152844). With auto the
-        # generator is not known until the card answers, so the card is asked here.
+        # that cap cost a third of the draws (run 20261130-152844).
         if ($dlssFg -and ($s.fgType -eq 'dlss' -or $s.fgType -eq 'auto')) {
-            $set.VICTORY_TEXTURE_ROOM_PERCENT = '80'; $set.VICTORY_FRAMEGEN_ROOM_RESERVE = '1'
+            $set.VICTORY_TEXTURE_ROOM_PERCENT = if ([int]$times -gt 2) { '74' } else { '80' }
+            $set.VICTORY_FRAMEGEN_ROOM_RESERVE = '1'
         }
     }
-    if (-not $s.mouse) { $set.VICTORY_MOUSE = '0' }
+    if ([bool](Get-StateValue $s 'bvh' $false)) { $set.VICTORY_BVH_BUILDER = '1' }
+    $ambientVal = [string](Get-StateValue $s 'ambient' '0.8')
+    if ($ambientVal -ne '0.8') { $set.VICTORY_AMBIENT = $(if ($ambientVal) { $ambientVal } else { '0' }) }
+    $slVal = [string](Get-StateValue $s 'shadowLift' '0')
+    if ($slVal -and $slVal -ne '0') { $set.VICTORY_SHADOW_LIFT = $slVal }
+    $fogVal = [string](Get-StateValue $s 'fog' '1.5')
+    if ($fogVal -ne '1.5') { $set.VICTORY_AMBIENT_AIR = $(if ($fogVal) { $fogVal } else { '0' }) }
+    if (-not $s.mouse) {
+        $set.VICTORY_MOUSE = '0'
+        $set.VICTORY_MOUSE_CAPTURE = '0'
+        $set.VICTORY_MOUSE_WARP = '0'
+    }
     if (-not $s.tearing) { $set.VICTORY_TEARING = '0' }
     if (-not $s.dscache) { $set.VICTORY_DSTORAGE_CACHE_MB = '0' }
     if ($s.portconst) { $set.VICTORY_PORT_CONSTANTS = '1' }
+    if (-not [bool](Get-StateValue $s 'earlyDepth' $true)) { $set.VICTORY_EARLY_DEPTH = '0' }
+    if (-not [bool](Get-StateValue $s 'noBack' $true)) { $set.VICTORY_WC_NO_BACK = '0' }
+    if (-not [bool](Get-StateValue $s 'softViews' $true)) { $set.VICTORY_SOFT_VIEWS = '0' }
+    if (-not [bool](Get-StateValue $s 'texNoWait' $true)) { $set.VICTORY_TEXTURE_NO_WAIT = '0' }
+    if (-not [bool](Get-StateValue $s 'thin' $true)) { $set.VICTORY_THIN = '0' }
     foreach ($line in ([string]$s.extra -split "`r?`n")) {
         if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') { $set[$Matches[1]] = $Matches[2] }
     }
@@ -146,6 +217,7 @@ function Get-MenuPairs($s) {
     $m.VICTORY_BVH_BUILDER = $(if ($s.bvh) { '1' } else { '' })
     $m.VICTORY_AMBIENT = [string]$s.ambient
     $m.VICTORY_SHADOW_LIFT = [string]$s.shadowLift
+    $m.VICTORY_AMBIENT_AIR = [string](Get-StateValue $s 'fog' '1.5')
     if ([string]$s.mfgUnlocker -eq '1') { $m.VICTORY_MFG_UNLOCKER = '1' } else { $m.VICTORY_MFG_UNLOCKER = '' }
     return $m
 }
@@ -976,6 +1048,8 @@ function Show-Settings {
     }
     $ui.swHud.IsChecked = [bool]$S.hud; $ui.swMouse.IsChecked = [bool]$S.mouse
     $ui.swTear.IsChecked = [bool]$S.tearing; $ui.swDs.IsChecked = [bool]$S.dscache; $ui.swPort.IsChecked = [bool]$S.portconst
+    $ui.swEarlyDepth.IsChecked = [bool]$S.earlyDepth; $ui.swNoBack.IsChecked = [bool]$S.noBack
+    $ui.swSoftViews.IsChecked = [bool]$S.softViews; $ui.swTexNoWait.IsChecked = [bool]$S.texNoWait; $ui.swThin.IsChecked = [bool]$S.thin
     $ui.swUseMenu.IsChecked = [bool]$S.useMenu; $ui.swBvh.IsChecked = [bool]$S.bvh
     $ui.swMfg.IsChecked = ([string]$S.mfgUnlocker -eq '1')
     $ui.txtExtra.Text = [string]$S.extra
@@ -991,6 +1065,8 @@ function Read-UiSettings {
     $S.profile = Get-ComboKey $ui.cbProfile; $S.resolution = Get-ComboKey $ui.cbRes
     $S.hud = [bool]$ui.swHud.IsChecked; $S.mouse = [bool]$ui.swMouse.IsChecked
     $S.tearing = [bool]$ui.swTear.IsChecked; $S.dscache = [bool]$ui.swDs.IsChecked; $S.portconst = [bool]$ui.swPort.IsChecked
+    $S.earlyDepth = [bool]$ui.swEarlyDepth.IsChecked; $S.noBack = [bool]$ui.swNoBack.IsChecked
+    $S.softViews = [bool]$ui.swSoftViews.IsChecked; $S.texNoWait = [bool]$ui.swTexNoWait.IsChecked; $S.thin = [bool]$ui.swThin.IsChecked
     $S.useMenu = [bool]$ui.swUseMenu.IsChecked; $S.bvh = [bool]$ui.swBvh.IsChecked
     if ($ui.swMfg.IsChecked) { $S.mfgUnlocker = '1' } else { $S.mfgUnlocker = '0' }
     # every page shows the same choices: fold them back onto the primary keys
@@ -1001,13 +1077,12 @@ function Read-UiSettings {
     $S.ambient = [string]$S.amb; $S.shadowLift = [string]$S.slift
     $S.extra = $ui.txtExtra.Text
 }
-function Update-Notes {
+function Update-Notes([switch]$SaveMenu) {
     if ($script:Loading) { return }
     Read-UiSettings
-    # keep the game's own settings file in step with what the pages show, so the
-    # F1 menu in the game and the launcher agree (the file applies at every start);
-    # never from -Probe / -Shot (see $Test)
-    if (-not $Test) { try { Save-MenuSettings (Get-MenuPairs $S) } catch { } }
+    # keep the game's own settings file in step with UI edits, never from -Probe/-Shot
+    # or the background refresh timer (which would overwrite changes made in-game via F1)
+    if ($SaveMenu -and -not $Test) { try { Save-MenuSettings (Get-MenuPairs $S) } catch { } }
     $ui.menuFileLine.Text = Get-MenuFile
     $dlss = [bool](Get-StreamlineDir); $ffx = [bool](Get-FidelityFxDir)
     foreach ($n in 'upDlaa', 'upQ', 'upB', 'upP') { $ui[$n].IsEnabled = $dlss }
@@ -1053,16 +1128,21 @@ function Update-Notes {
     # running (the README's picture is taken on a working machine).
     if ($env:EZBG_SHOT_CLEAN -eq '1') { $heavy = @() }
     $ui.warnApps.Text = if ($heavy.Count) { "Running now: $($heavy -join ', '). Close them for more CPU and video memory." } else { '' }
-    $ui.cmdLine.Text = 'ezbg ' + ((Get-EzbgArgs $S 'play') -join ' ')
+    $eff = Get-EffectiveState $S
+    $ui.cmdLine.Text = 'ezbg ' + ((Get-EzbgArgs $eff 'play') -join ' ')
     $ui.presetS.IsChecked = ($S.console -eq 's' -and $S.upscaler -eq 'game' -and $S.framegen -eq 'off' -and $times -eq '0')
     $ui.presetX.IsChecked = ($S.console -eq 'x' -and $S.upscaler -eq 'game' -and $times -eq '0')
     $ui.presetSharp.IsChecked = ($S.console -eq 's' -and $S.upscaler -eq 'dlaa' -and $times -eq '0')
 }
 
+if ($S.useMenu -and (Test-Path -LiteralPath (Get-MenuFile))) {
+    $effInit = Get-EffectiveState $S
+    foreach ($k in $effInit.Keys) { $S[$k] = $effInit[$k] }
+}
 Show-Settings
-foreach ($g in $groups.Values) { foreach ($n in $g.Values) { $ui[$n].Add_Checked({ Update-Notes }) } }
-$ui.cbProfile.Add_SelectionChanged({ Update-Notes }); $ui.cbRes.Add_SelectionChanged({ Update-Notes })
-foreach ($n in 'swHud', 'swMouse', 'swTear', 'swDs', 'swPort', 'swUseMenu', 'swBvh', 'swMfg') { $ui[$n].Add_Click({ Update-Notes }) }
+foreach ($g in $groups.Values) { foreach ($n in $g.Values) { $ui[$n].Add_Checked({ Update-Notes -SaveMenu }) } }
+$ui.cbProfile.Add_SelectionChanged({ Update-Notes -SaveMenu }); $ui.cbRes.Add_SelectionChanged({ Update-Notes -SaveMenu })
+foreach ($n in 'swHud', 'swMouse', 'swTear', 'swDs', 'swPort', 'swEarlyDepth', 'swNoBack', 'swSoftViews', 'swTexNoWait', 'swThin', 'swUseMenu', 'swBvh', 'swMfg') { $ui[$n].Add_Click({ Update-Notes -SaveMenu }) }
 
     # A preset that turns frame generation off writes framegen = 'off'. The multiplier
     # (fgx) is what the run reads, and on load fgx wins whenever it holds 1-9: so a
@@ -1071,7 +1151,7 @@ foreach ($n in 'swHud', 'swMouse', 'swTear', 'swDs', 'swPort', 'swUseMenu', 'swB
         Read-UiSettings
         if ($P.Contains('framegen') -and $P['framegen'] -eq 'off' -and -not $P.Contains('fgx')) { $P = $P.Clone(); $P['fgx'] = '0' }
         foreach ($k in $P.Keys) { $S[$k] = $P[$k] }
-        Show-Settings; Update-Notes
+        Show-Settings; Update-Notes -SaveMenu
     }
 $ui.presetS.Add_Click({ Use-Preset @{ console = 's'; fps = '60'; upscaler = 'game'; framegen = 'off' } })
 $ui.presetX.Add_Click({ Use-Preset @{ console = 'x'; fps = '30'; upscaler = 'game'; framegen = 'off' } })
@@ -1086,11 +1166,13 @@ function Confirm-Heavy {
 }
 $ui.btnPlay.Add_Click({
     Read-UiSettings; Save-Settings $S
-    if (Confirm-Heavy) { Start-Ezbg (Get-EzbgArgs $S 'play') (Get-RunSwitches $S) }
+    $eff = Get-EffectiveState $S
+    if (Confirm-Heavy) { Start-Ezbg (Get-EzbgArgs $eff 'play') (Get-RunSwitches $eff) }
 })
 $ui.btnBench.Add_Click({
     Read-UiSettings; Save-Settings $S
-    if (Confirm-Heavy) { Start-Ezbg (Get-EzbgArgs $S 'play' $S.bench) (Get-RunSwitches $S) }
+    $eff = Get-EffectiveState $S
+    if (Confirm-Heavy) { Start-Ezbg (Get-EzbgArgs $eff 'play' $S.bench) (Get-RunSwitches $eff) }
 })
 
 function Update-Runs {
@@ -1211,7 +1293,7 @@ $ui.btnRestoreDefaults.Add_Click({
 $ui.btnPreload.Add_Click({ Read-UiSettings; Save-Settings $S; Start-Ezbg @('play', (Get-ProfileSource $S.profile), '-Profile', $S.profile, '-Preload') })
 $ui.btnClearShaders.Add_Click({
     $r = [Windows.MessageBox]::Show("Delete every translated shader and made pipeline?`n`nThe next start translates them again (a few minutes). Do this when the picture breaks in a way that survives a restart.", 'EZBG', 'YesNo', 'Warning')
-    if ([string]$r -eq 'Yes') { Start-Ezbg @('clean-shaders') }
+    if ([string]$r -eq 'Yes') { Start-Ezbg @('clean-shaders', (Get-ProfileSource $S.profile)) }
 })
 # -Probe and -Shot render and leave: they must not save the launcher's choices or the
 # game's F1 settings file, or a test with a changed state would leave them changed.

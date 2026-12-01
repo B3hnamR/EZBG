@@ -1712,26 +1712,45 @@ Memory, from vnv's own lines:
 So commit was plentiful (62 GB); physical RAM was short (3 GB free). The card is half
 empty (5.8 of 9.3 GB) while 4.5 GB sits in shared memory.
 
-Cause, read from the code and these lines (not yet confirmed by a run):
-VICTORY_CARD_ALL=1 (one of the release defaults carried into vn) gives EVERY title
-buffer's copy a device-local side "however small" (shadow.rs:593). Each such copy has a
-mirror in system memory (its "before" twin; shadow.rs card_limits: "a copy shaders write
-takes its size twice"). With 3,555 copies that is buffer_mirror_span 1809 MB of system
-memory the card reads through shared memory, and the mirrors are what spilled. On the
-5070 with 12 GB the same set is upstream's fast path; on 10 GB it costs more than it saves.
-Also seen: 10x "host pipeline not made: D3D12 returned E_OUTOFMEMORY" (the driver out of
-room while ~2,000 pipelines were being made on a first run), and 13x "a texture picked by
-index changed after its upload". Neither is proven to be new to this pin.
-Not the cause: TEXTURE_SOFT_MB=3000 (the texture copies were 1.4 GB, commit was fine).
+Cause (initially suspected, later DISPROVED by run 2):
+VICTORY_CARD_ALL=1 was suspected of driving the shared-memory spill. Run 2
+(20261130-232148-vn, VICTORY_CARD_ALL=0) ran 10-12 fps, 83-98 ms/frame,
+preparing ~42 ms, copying back ~10 ms, shared 4700-4768 MB, card own 5828 MB
+of 9285 MB, 7,331-7,578 draws/frame, dropped 291-309.
 
-What the new set did take: CARD_ALL=1, UNIFIED_BACK kept=unknown,wc,coherent,cpu-only,
-LAZY_COMPARE_MB 64, VICTORY_BVH_FEED_SKIP working, card buffers max 3072.
-HW_RT not named in the log (off).
+Diff against old-pin baseline 20261130-070849-vn (17 fps):
+- Old pin actually had MORE shared memory (7,268 MB vs 4,700 MB) and nearly
+  identical card VRAM (5,783 MB vs 5,828 MB) and runtime prep (44 ms vs 42 ms).
+- What changed: 070849-vn dropped 1,776 draws/frame (4,376 drawn); 232148-vn
+  drops only 291-309 draws/frame (7,578 drawn) and commits 26.5 GB vs 21.3 GB
+  (physical_free_mib=3036). The extra ~30 ms/frame is title/submit work over
+  nearly 2x the draws plus host RAM pressure.
 
-Next, when runs are allowed again: the same bench with VICTORY_CARD_ALL=0 (and the rest of
-the set kept), after `ezbg warm vnv` so the compiler is idle. If that restores ~17 fps
-and the shared use drops, CARD_ALL=1 goes out of vn for cards of 10 GB and under, or
-out of vn with a note. Until then vn has a known-slow default on this card.
+Upstream vnv v2026.11.30.02 (84bd61e2) and v2026.11.30.03 (e1251c31) explain
+the new character banded/cone artifact and shader-cache churn:
+- Commit 075750a4 (.02) reverted #3838 copy-back classes (VICTORY_UNIFIED_BACK,
+  WC_NO_BACK_PC, WC_PIECES, WC_NO_BACK_MIN_BYTES) and COMPILE_MEMORY=0: shader
+  writes left on the card in WC memory pulled faces/hair into cones/bands.
+- .02 also fixed slot eviction (#3750), 512 MB texture reserve (#4005), #3272,
+  #3994, #4003 packed-word shader fix; .03 fixed #4231 (preload cache wipe) and
+  #4176 (preload with FG off).
+
+Bugs fixed in EZBG (2026-12-01):
+- hud/hud.ps1:612: caption regex missed parentheses in "(frame gen N fps)"
+  (patches/vnv/0001-window-caption.patch:24), stalling HUD/bench during FG
+  (confirmed in 20261130-163216-vn hud.csv: 0 rows with draws >= 100); fixed
+  F8* dim color check at line 599 and high-shared-RAM detection at line 578.
+- launcher/ezbg-launcher.ps1: wired Speed switches (swEarlyDepth, swNoBack,
+  swSoftViews, swTexNoWait, swThin), Lighting Fog Cap (VICTORY_AMBIENT_AIR),
+  Picture/Lighting overrides (dlssModel, bvh, ambient, shadowLift) into
+  Get-RunSwitches (victory run does not read victory-settings.txt), swMouse for
+  vnv (VICTORY_MOUSE_CAPTURE/WARP=0), swUseMenu via Get-EffectiveState,
+  btnClearShaders source arg, 74% texture room for >2x DLSS FG, and stopped the
+  5s timer from overwriting victory-settings.txt.
+- lib/Profiles.ps1: removed reverted .01 defaults from vn and wired
+  VICTORY_ADVISOR_FIRST=0 + VICTORY_ADVISOR=0.
+- lib/Hardware.ps1, ezbg.ps1: removed dead $unsigned pipeline, guarded dxc
+  [version] folder filter, and derived minutes on rebuilt missing summaries.
 ## 2026-11-30 - The audit (docs\AUDIT-2026-11-30.md) and what was done with it
 Read in full; every high and medium finding checked against the code before fixing.
 Note on the history: commit 3b176d1 carries the subject of the commit before it

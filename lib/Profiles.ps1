@@ -253,16 +253,13 @@ function Get-ProfileSwitches([string]$Profile) {
                     # EZBG: the set VIctory-NVIDIA's `victory play` applies by default since
                     # its release v2026.11.30.01 (apps/victory/src/play.rs SETTINGS). `victory
                     # run`, which EZBG uses, does not read that file, so it is carried here.
-                    # Upstream's measurement (RTX 5070, Series X, native 1440p): 15.7 fps
-                    # without it, 17.4-18.4 with it, lowest dips 13-16 instead of 9.
-                    # Copy-back by memory class (#3838): write-combined, coherent, CPU-only
-                    # and unknown memory still get shader writes back; the rest stay on the
-                    # card. MIN_BYTES 1024 keeps small results the title reads (exposure)
-                    # coming back. Not used under hardware ray tracing (vnv checks itself).
+                    # v2026.11.30.02 (075750a4) removed COMPILE_MEMORY=0 (start failure on old
+                    # caches) and the #3838 copy-back classes (UNIFIED_BACK, WC_NO_BACK_PC,
+                    # WC_PIECES, WC_NO_BACK_MIN_BYTES: broken heads and cone/banded character
+                    # meshes); kept off here to match .02/.03.
                     VICTORY_CARD_ALL = '1'; VICTORY_UAV_FOLD = '1'; VICTORY_WAIT_SHARE = '1'; VICTORY_QUIET_WAITS = '1'
-                    VICTORY_COMPILE_MEMORY = '0'; VICTORY_TEXTURE_SOFT_MB = '3000'
+                    VICTORY_TEXTURE_SOFT_MB = '3000'
                     VICTORY_LAZY_COMPARE_MB = '64'; VICTORY_LAZY_NARROW = '1'; VICTORY_TABLE_SAME = '1'; VICTORY_CARD_CPU_FILE = '1'
-                    VICTORY_UNIFIED_BACK = 'wc,coherent,cpu-only,unknown'
                     # EZBG, measured on foxhound: faces drawn with deferred lists, fewer lock waits
                     VICTORY_WRITE_SKIP = '0'; VICTORY_FAULT_UNLOCKED = '1'
                     VICTORY_THIN = '1'; VICTORY_JOIN_PARTS = '8'; VICTORY_RELAY_COPY = '1'; VICTORY_WIDE_BACK = '1'
@@ -273,10 +270,7 @@ function Get-ProfileSwitches([string]$Profile) {
                     VICTORY_CARD_BUFFERS_MIN_KB = '64'
                     VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
                     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
-                    # WC_NO_BACK is the master switch; the three after it are the release's
-                    # modifiers of it (copies in the PC's memory too, WC pieces of any copy,
-                    # and the floor in bytes, which takes precedence over MIN_KB).
-                    VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_PC = '1'; VICTORY_WC_PIECES = '2'; VICTORY_WC_NO_BACK_MIN_BYTES = '1024'
+                    VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
                 VICTORY_SOFT_VIEWS = 'copies'
                 VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
                 VICTORY_TEXTURE_STAGE_MS = '32'; VICTORY_LEVELS_ON_DEMAND = 'auto'
@@ -295,6 +289,8 @@ function Get-ProfileSwitches([string]$Profile) {
                 VICTORY_PIPELINE_LOWEST = '0'; VICTORY_PIPELINE_SLOW = '0'
                 VICTORY_SLOT_EVICT = '1'; VICTORY_ALLOCATOR_TRIM = '1'; VICTORY_BUDGET_PACK = '1'
                 VICTORY_FRAME_INTERVAL_MS = '16.667'
+                # EZBG HUD already shows the LIMIT verdict; suppress vnv's own F2 explainer
+                VICTORY_ADVISOR_FIRST = '0'; VICTORY_ADVISOR = '0'
                 # mouse look (VIctory-NVIDIA's own): captured mouse -> right stick, buttons -> triggers
                 VICTORY_MOUSE_CAPTURE = '1'; VICTORY_MOUSE_WARP = '1'
             }
