@@ -132,14 +132,14 @@
     },
     "vnv": {
       "url": "https://github.com/trustno1-coder/VIctory-NVIDIA",
-      "pin": "c71899d9e862e1f3b1383f78b7f5cc42a2c2a9cf",
+      "pin": "e1251c3199465565147711887351d80359162bb0",
       "branch": "main",
       "exe": "target/release/victory.exe",
       "diag_exe": "target/diag/victory.exe",
       "package": "victory",
       "family": "victory",
       "role": "candidate-nvidia",
-      "why": "trustno1-coder/VIctory-NVIDIA main: foxhound plus FoxHound v0.8 ports, 485+ merged community PRs (PORT_CBV, thread ticket, tearing, FSR 3 and DLSS frame generation, slot fixes). Pin moved 2026-11-30 41adb551 -> c71899d9 = release v2026.11.30.01 (15+ commits, 41 PRs, DXR off by default): render-target aliasing off (block artifacts), foliage wave64 folding fix, tree-flashing memory fixes, 393,216 descriptor slots, write-watch and small-copy speedups on the submit path. EZBG carries only its own patches on top (patches/vnv). Profile vn."
+      "why": "trustno1-coder/VIctory-NVIDIA: pin moved 2026-12-01 c71899d9 -> e1251c31 = release v2026.11.30.03 (includes .02 + .03 hotfixes: #3838 copy-back & COMPILE_MEMORY=0 reverted, bindings.ini native-mouse fix ba69a9b6, port constants off by default, #3750 slot eviction races, #4005 512 MB VRAM buffer free of texture copies, #3272/#3994 trim, #4003 packed-word shader fix, #4231/#4176 preload fixes). EZBG carries 7 patches on top (patches/vnv). Profile vn."
     }
   }
 }
