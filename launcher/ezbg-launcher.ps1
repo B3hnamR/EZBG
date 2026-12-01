@@ -22,7 +22,7 @@ $Saved = Join-Path $StateDir 'launcher.json'
 # console/DLSS/FG for the run (one source of truth, like the upstream GUI).
 $Defaults = [ordered]@{
     profile = 'vn'; console = 's'; resolution = ''; scale = ''; fps = '60'
-    upscaler = 'game'; framegen = 'off'; hud = $true; mouse = $true; tearing = $true
+    upscaler = 'game'; framegen = 'off'; hud = $true; mouse = $true; mnk = $false; controls = 'keyboard'; tearing = $true
     dscache = $true; portconst = $false; bench = 30; extra = ''
     earlyDepth = $true; noBack = $true; softViews = $true; texNoWait = $true; thin = $true
     dlssModel = ''; fgType = 'auto'; fgx = '0'; sRes = '720'; xRes = '1440'
@@ -134,7 +134,11 @@ function Get-EffectiveState($s, [hashtable]$Menu = $null) {
     if ($Menu.Contains('VICTORY_SHADOW_LIFT')) { $eff['shadowLift'] = [string]$Menu['VICTORY_SHADOW_LIFT'] }
     if ($Menu.Contains('VICTORY_AMBIENT_AIR')) { $eff['fog'] = [string]$Menu['VICTORY_AMBIENT_AIR'] }
     if ($Menu.Contains('VICTORY_MFG_UNLOCKER')) { $eff['mfgUnlocker'] = if ($Menu['VICTORY_MFG_UNLOCKER'] -eq '1') { '1' } else { '0' } }
-    $handled = 'VICTORY_DLSS_PRESET', 'VICTORY_BVH_BUILDER', 'VICTORY_AMBIENT', 'VICTORY_SHADOW_LIFT', 'VICTORY_AMBIENT_AIR', 'VICTORY_MFG_UNLOCKER'
+    if ($Menu.Contains('VICTORY_CONTROLS') -and $Menu['VICTORY_CONTROLS'] -in '', 'keyboard', 'gamepad', 'dualsense') {
+        $eff['controls'] = [string]$Menu['VICTORY_CONTROLS']
+    }
+    if ($Menu.Contains('VICTORY_MNK')) { $eff['mnk'] = ($Menu['VICTORY_MNK'] -eq '1') }
+    $handled = 'VICTORY_DLSS_PRESET', 'VICTORY_BVH_BUILDER', 'VICTORY_AMBIENT', 'VICTORY_SHADOW_LIFT', 'VICTORY_AMBIENT_AIR', 'VICTORY_MFG_UNLOCKER', 'VICTORY_CONTROLS', 'VICTORY_MNK'
     $menuLines = @()
     foreach ($k in $Menu.Keys) {
         if ($k -like 'VICTORY_MENU_*' -or $k -in $handled) { continue }
@@ -187,6 +191,9 @@ function Get-RunSwitches($s) {
         $set.VICTORY_MOUSE_CAPTURE = '0'
         $set.VICTORY_MOUSE_WARP = '0'
     }
+    $ctlVal = [string](Get-StateValue $s 'controls' 'keyboard')
+    $set.VICTORY_CONTROLS = $ctlVal
+    if ([bool](Get-StateValue $s 'mnk' $false)) { $set.VICTORY_MNK = '1' }
     if (-not $s.tearing) { $set.VICTORY_TEARING = '0' }
     if (-not $s.dscache) { $set.VICTORY_DSTORAGE_CACHE_MB = '0' }
     if ($s.portconst) { $set.VICTORY_PORT_CONSTANTS = '1' }
@@ -218,6 +225,8 @@ function Get-MenuPairs($s) {
     $m.VICTORY_AMBIENT = [string]$s.ambient
     $m.VICTORY_SHADOW_LIFT = [string]$s.shadowLift
     $m.VICTORY_AMBIENT_AIR = [string](Get-StateValue $s 'fog' '1.5')
+    $m.VICTORY_CONTROLS = [string](Get-StateValue $s 'controls' 'keyboard')
+    $m.VICTORY_MNK = $(if ([bool](Get-StateValue $s 'mnk' $false)) { '1' } else { '' })
     if ([string]$s.mfgUnlocker -eq '1') { $m.VICTORY_MFG_UNLOCKER = '1' } else { $m.VICTORY_MFG_UNLOCKER = '' }
     return $m
 }
@@ -687,9 +696,17 @@ function Test-DlssFrameGen {
                 <StackPanel>
                   <TextBlock Text="PROFILE" Style="{StaticResource Label}"/>
                   <ComboBox x:Name="cbProfile"/>
-                  <WrapPanel Margin="0,14,0,0">
-                    <CheckBox x:Name="swHud" Style="{StaticResource Switch}" Margin="0,0,34,0"><TextBlock Text="HUD over the game" Foreground="{StaticResource Ink}"/></CheckBox>
-                    <CheckBox x:Name="swMouse" Style="{StaticResource Switch}"><TextBlock Text="Mouse moves the camera" Foreground="{StaticResource Ink}"/></CheckBox>
+                  <TextBlock Text="CONTROLS &amp; PROMPTS" Style="{StaticResource Label}" Margin="0,14,0,8"/>
+                  <WrapPanel>
+                    <RadioButton x:Name="ctlKey" Style="{StaticResource Pill}" GroupName="controls" Content="Keyboard (PC keys)"/>
+                    <RadioButton x:Name="ctlAuto" Style="{StaticResource Pill}" GroupName="controls" Content="Auto"/>
+                    <RadioButton x:Name="ctlPad" Style="{StaticResource Pill}" GroupName="controls" Content="Gamepad"/>
+                    <RadioButton x:Name="ctlDs" Style="{StaticResource Pill}" GroupName="controls" Content="DualSense"/>
+                  </WrapPanel>
+                  <WrapPanel Margin="0,8,0,0">
+                    <CheckBox x:Name="swHud" Style="{StaticResource Switch}" Margin="0,0,28,0"><TextBlock Text="HUD over the game" Foreground="{StaticResource Ink}"/></CheckBox>
+                    <CheckBox x:Name="swMouse" Style="{StaticResource Switch}" Margin="0,0,28,0"><TextBlock Text="Mouse moves the camera" Foreground="{StaticResource Ink}"/></CheckBox>
+                    <CheckBox x:Name="swMnk" Style="{StaticResource Switch}"><TextBlock Text="Custom bindings (bindings.ini)" Foreground="{StaticResource Ink}"/></CheckBox>
                   </WrapPanel>
                 </StackPanel>
               </Border>
@@ -1027,6 +1044,7 @@ $groups = @{
     amb = @{ '0.8' = 'am08'; '1' = 'am1'; '0.5' = 'am05'; '' = 'amOff' }
     slift = @{ '0' = 'slOff'; '0.03' = 'sl10'; '0.06' = 'sl20'; '0.09' = 'sl30' }
     fog = @{ '1.5' = 'fog15'; '1' = 'fog1'; '2' = 'fog2'; '' = 'fogNone' }
+    controls = @{ keyboard = 'ctlKey'; '' = 'ctlAuto'; gamepad = 'ctlPad'; dualsense = 'ctlDs' }
 }
 $script:Loading = $false
 function Show-Settings {
@@ -1046,7 +1064,7 @@ function Show-Settings {
         $name = $groups[$g][[string]$S[$g]]; if (-not $name) { $name = @($groups[$g].Values)[0] }
         $ui[$name].IsChecked = $true
     }
-    $ui.swHud.IsChecked = [bool]$S.hud; $ui.swMouse.IsChecked = [bool]$S.mouse
+    $ui.swHud.IsChecked = [bool]$S.hud; $ui.swMouse.IsChecked = [bool]$S.mouse; $ui.swMnk.IsChecked = [bool]$S.mnk
     $ui.swTear.IsChecked = [bool]$S.tearing; $ui.swDs.IsChecked = [bool]$S.dscache; $ui.swPort.IsChecked = [bool]$S.portconst
     $ui.swEarlyDepth.IsChecked = [bool]$S.earlyDepth; $ui.swNoBack.IsChecked = [bool]$S.noBack
     $ui.swSoftViews.IsChecked = [bool]$S.softViews; $ui.swTexNoWait.IsChecked = [bool]$S.texNoWait; $ui.swThin.IsChecked = [bool]$S.thin
@@ -1063,7 +1081,7 @@ function Read-UiSettings {
     }
     $S.bench = [int]$S.bench
     $S.profile = Get-ComboKey $ui.cbProfile; $S.resolution = Get-ComboKey $ui.cbRes
-    $S.hud = [bool]$ui.swHud.IsChecked; $S.mouse = [bool]$ui.swMouse.IsChecked
+    $S.hud = [bool]$ui.swHud.IsChecked; $S.mouse = [bool]$ui.swMouse.IsChecked; $S.mnk = [bool]$ui.swMnk.IsChecked
     $S.tearing = [bool]$ui.swTear.IsChecked; $S.dscache = [bool]$ui.swDs.IsChecked; $S.portconst = [bool]$ui.swPort.IsChecked
     $S.earlyDepth = [bool]$ui.swEarlyDepth.IsChecked; $S.noBack = [bool]$ui.swNoBack.IsChecked
     $S.softViews = [bool]$ui.swSoftViews.IsChecked; $S.texNoWait = [bool]$ui.swTexNoWait.IsChecked; $S.thin = [bool]$ui.swThin.IsChecked
@@ -1142,7 +1160,7 @@ if ($S.useMenu -and (Test-Path -LiteralPath (Get-MenuFile))) {
 Show-Settings
 foreach ($g in $groups.Values) { foreach ($n in $g.Values) { $ui[$n].Add_Checked({ Update-Notes -SaveMenu }) } }
 $ui.cbProfile.Add_SelectionChanged({ Update-Notes -SaveMenu }); $ui.cbRes.Add_SelectionChanged({ Update-Notes -SaveMenu })
-foreach ($n in 'swHud', 'swMouse', 'swTear', 'swDs', 'swPort', 'swEarlyDepth', 'swNoBack', 'swSoftViews', 'swTexNoWait', 'swThin', 'swUseMenu', 'swBvh', 'swMfg') { $ui[$n].Add_Click({ Update-Notes -SaveMenu }) }
+foreach ($n in 'swHud', 'swMouse', 'swMnk', 'swTear', 'swDs', 'swPort', 'swEarlyDepth', 'swNoBack', 'swSoftViews', 'swTexNoWait', 'swThin', 'swUseMenu', 'swBvh', 'swMfg') { $ui[$n].Add_Click({ Update-Notes -SaveMenu }) }
 
     # A preset that turns frame generation off writes framegen = 'off'. The multiplier
     # (fgx) is what the run reads, and on load fgx wins whenever it holds 1-9: so a

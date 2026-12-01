@@ -311,6 +311,19 @@ function Invoke-Play([string]$Name, [string]$Prof) {
     $work = Get-SourceDir $Name
     $applied = Set-ProfileEnvironment $Prof $overrides (Get-Path2 'game_dir') $cache $data $runId
     $applied['EZBG_CONSOLE'] = $consoleName
+    if ($applied['VICTORY_MNK'] -eq '1' -and -not $applied.Contains('VICTORY_MNK_BINDINGS')) {
+        $mnkHome = if ($env:VICTORY_HOME) { $env:VICTORY_HOME } else { Join-Path $env:LOCALAPPDATA 'victory' }
+        $bindings = Join-Path $mnkHome 'bindings.ini'
+        $srcBindings = Join-Path $work 'bindings.ini'
+        if (-not (Test-Path -LiteralPath $bindings) -and (Test-Path -LiteralPath $srcBindings) -and -not $Dry) {
+            New-Item -ItemType Directory -Force -Path $mnkHome | Out-Null
+            try { [System.IO.File]::Copy($srcBindings, $bindings, $false) } catch { }
+        }
+        if (Test-Path -LiteralPath $bindings) {
+            $env:VICTORY_MNK_BINDINGS = $bindings
+            $applied['VICTORY_MNK_BINDINGS'] = $bindings
+        }
+    }
     # hands-free measurement (-Seconds): auto-Enter stops at the 3D scene so no
     # key is held in the world; Invoke-Run measures and closes the game
     $script:BenchSeconds = $Seconds

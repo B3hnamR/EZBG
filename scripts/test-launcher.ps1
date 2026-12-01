@@ -232,9 +232,23 @@ Check ($mp['VICTORY_AMBIENT_AIR'] -eq '2') 'Get-MenuPairs includes VICTORY_AMBIE
 
 $base = New-State
 $base | Add-Member -NotePropertyName useMenu -NotePropertyValue $true
-$menuMock = [ordered]@{ VICTORY_MENU_CONSOLE = 'series-x'; VICTORY_MENU_DLSS = 'balanced'; VICTORY_MENU_FRAMEGEN = '3'; VICTORY_MENU_FG_TYPE = 'dlss'; VICTORY_MENU_FPS = '120'; VICTORY_AMBIENT_AIR = '1' }
+$menuMock = [ordered]@{ VICTORY_MENU_CONSOLE = 'series-x'; VICTORY_MENU_DLSS = 'balanced'; VICTORY_MENU_FRAMEGEN = '3'; VICTORY_MENU_FG_TYPE = 'dlss'; VICTORY_MENU_FPS = '120'; VICTORY_AMBIENT_AIR = '1'; VICTORY_CONTROLS = 'gamepad'; VICTORY_MNK = '1' }
 $eff = Get-EffectiveState $base $menuMock
-Check ($eff['console'] -eq 'x' -and $eff['upscaler'] -eq 'balanced' -and $eff['fgx'] -eq '3' -and $eff['fgType'] -eq 'dlss' -and $eff['fps'] -eq '120' -and $eff['fog'] -eq '1') 'useMenu=true applies victory-settings.txt values'
+Check ($eff['console'] -eq 'x' -and $eff['upscaler'] -eq 'balanced' -and $eff['fgx'] -eq '3' -and $eff['fgType'] -eq 'dlss' -and $eff['fps'] -eq '120' -and $eff['fog'] -eq '1' -and $eff['controls'] -eq 'gamepad' -and $eff['mnk'] -eq $true) 'useMenu=true applies victory-settings.txt values'
+
+'=== Controls and PC keyboard button prompts (VICTORY_CONTROLS, VICTORY_MNK)'
+$sk = New-State; $sk | Add-Member -NotePropertyName controls -NotePropertyValue 'keyboard'; $sk | Add-Member -NotePropertyName mnk -NotePropertyValue $true
+$rk = Get-RunSwitches $sk
+Check ($rk['VICTORY_CONTROLS'] -eq 'keyboard' -and $rk['VICTORY_MNK'] -eq '1') 'controls=keyboard + mnk=true pass VICTORY_CONTROLS=keyboard and VICTORY_MNK=1'
+$mk = Get-MenuPairs $sk
+Check ($mk['VICTORY_CONTROLS'] -eq 'keyboard' -and $mk['VICTORY_MNK'] -eq '1') 'Get-MenuPairs syncs VICTORY_CONTROLS and VICTORY_MNK'
+$sa = New-State; $sa | Add-Member -NotePropertyName controls -NotePropertyValue ''
+$ra = Get-RunSwitches $sa
+$ea = Set-ProfileEnvironment 'vn' $ra 'D:\ABDM\GTA6' 'cache' 'data' 'test'
+Check (-not $ea.Contains('VICTORY_CONTROLS') -and -not (Test-Path Env:VICTORY_CONTROLS)) 'controls=Auto unsets VICTORY_CONTROLS from vn profile'
+$ev = Set-ProfileEnvironment 'vn' @{} 'D:\ABDM\GTA6' 'cache' 'data' 'test'
+Check ($ev['VICTORY_CONTROLS'] -eq 'keyboard') 'vn profile defaults to VICTORY_CONTROLS=keyboard (PC key prompts)'
+Get-ChildItem Env:VICTORY_* -ErrorAction SilentlyContinue | Remove-Item
 
 '=== HUD caption regex (with and without frame gen parens)'
 $hudText = [IO.File]::ReadAllText((Join-Path $root 'hud\hud.ps1'))

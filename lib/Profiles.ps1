@@ -291,7 +291,8 @@ function Get-ProfileSwitches([string]$Profile) {
                 VICTORY_FRAME_INTERVAL_MS = '16.667'
                 # EZBG HUD already shows the LIMIT verdict; suppress vnv's own F2 explainer
                 VICTORY_ADVISOR_FIRST = '0'; VICTORY_ADVISOR = '0'
-                # mouse look (VIctory-NVIDIA's own): captured mouse -> right stick, buttons -> triggers
+                # mouse look + PC keyboard button prompts (VIctory-NVIDIA's own)
+                VICTORY_CONTROLS = 'keyboard'
                 VICTORY_MOUSE_CAPTURE = '1'; VICTORY_MOUSE_WARP = '1'
             }
         }
@@ -394,8 +395,13 @@ function Set-ProfileEnvironment([string]$Profile, [hashtable]$Overrides, [string
     $s['EZBG_RUN_ID'] = $RunId
     $applied = [ordered]@{}
     foreach ($k in $s.Keys) {
-        Set-Item "Env:$k" ([string]$s[$k])
-        $applied[$k] = [string]$s[$k]
+        $val = [string]$s[$k]
+        if ($val -eq '' -and $k -like 'VICTORY_*') {
+            Remove-Item "Env:$k" -ErrorAction SilentlyContinue
+            continue
+        }
+        Set-Item "Env:$k" $val
+        $applied[$k] = $val
     }
     return $applied
 }
