@@ -271,6 +271,11 @@ function Get-ProfileSwitches([string]$Profile) {
                     VICTORY_INDIRECT_WINDOW = '1'; VICTORY_INDIRECT_BATCH = '2'
                     VICTORY_UPLOAD_AHEAD = '1'; VICTORY_SHOW_AFTER = '1'; VICTORY_MAP_THREADS = '1'
                     VICTORY_WC_NO_BACK = '1'; VICTORY_WC_NO_BACK_MIN_KB = '1024'
+                    # EZBG patch 0009 + vnv built-ins: 4 KiB block uploads, WC subrange copy-back
+                    # skip (mixed 147 MB heap), small placed/fill title fast-path, lighter DRED.
+                    VICTORY_TAKE_BLOCKS = '1'; VICTORY_WC_SUBRANGE_NO_BACK = '1'
+                    VICTORY_FILL_TITLE = '1'; VICTORY_PLACED_TITLE = '1'
+                    VICTORY_D3D12_DRED = 'faults'
                 VICTORY_SOFT_VIEWS = 'copies'
                 VICTORY_TEXTURE_POOL = '1'; VICTORY_RIPE_BLOCKS = '0'; VICTORY_TEXTURE_NO_WAIT = '1'; VICTORY_TEXTURE_CATCHUP = '0'
                 VICTORY_TEXTURE_STAGE_MS = '32'; VICTORY_LEVELS_ON_DEMAND = 'auto'
@@ -279,7 +284,7 @@ function Get-ProfileSwitches([string]$Profile) {
                 VICTORY_HEAP_SYNC_FIRST = '1'; VICTORY_SYNC_IN_PLACE = '1'; VICTORY_SPANS_QUICK = '1'; VICTORY_SYNC_FINE = '1'
                 VICTORY_HEAP_SYNC_AT_SUBMIT = '1'
                 VICTORY_TEXSPK_PASS_MS = '8'; VICTORY_PASSES_HOT = '1'; VICTORY_HELPER_PRIORITY = '1'
-                VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_SPECULAR = '1'
+                VICTORY_AMBIENT = '0.8'; VICTORY_AMBIENT_AIR = '1.5'; VICTORY_AMBIENT_ALPHA = '4'; VICTORY_AMBIENT_SPECULAR = '1'
                 VICTORY_EARLY_DEPTH = '1'
                 VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
                 VICTORY_PIPELINE_BOOK = '1'

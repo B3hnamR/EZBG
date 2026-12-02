@@ -237,7 +237,9 @@ function Invoke-Prepare([string]$Name) {
         # Translating without the run's profile produced cache misses in play.
         $null = Set-ProfileEnvironment $prof $Set $g $env:VICTORY_CACHE_DIR $env:VICTORY_DATA_DIR 'prepare'
     }
-    if ($Name -ne 'foxhound') {
+    if ($Name -notin 'foxhound', 'vnv') {
+        # vnv and foxhound probe the real GPU view limit in precompile()/play();
+        # pinning 999999 mismatched the RTX 3080's 1000000 and missed the cache.
         $env:VICTORY_VIEW_LIMIT = '999999'
     }
     $env:VICTORY_HOST_WAVE = '32'

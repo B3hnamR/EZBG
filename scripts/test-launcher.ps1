@@ -275,7 +275,12 @@ $vnvDir = Get-SourceDir 'vnv'
 Check ($vnvDir -like '*\src\vnv') "Get-SourceDir vnv points to src\vnv (got '$vnvDir')"
 $ezbgText = [IO.File]::ReadAllText((Join-Path $root 'ezbg.ps1'))
 Check ($ezbgText.Contains("if (`$Name -in 'foxhound', 'vnv', 'megafork')")) 'Invoke-Prepare loads profile env for vnv/megafork/foxhound so shader cache keys match play'
+Check ($ezbgText.Contains("if (`$Name -notin 'foxhound', 'vnv')")) 'Invoke-Prepare does not override VICTORY_VIEW_LIMIT for vnv (matches probed RTX 3080 limit)'
 Check ($ezbgText.Contains("VICTORY_WARM_SHARED = '1'")) 'ezbg warm enables VICTORY_WARM_SHARED=1 for vnv library persistence'
+$vnProf = Get-ProfileSwitches 'vn'
+foreach ($kv in @(@('VICTORY_TAKE_BLOCKS','1'), @('VICTORY_WC_SUBRANGE_NO_BACK','1'), @('VICTORY_FILL_TITLE','1'), @('VICTORY_PLACED_TITLE','1'), @('VICTORY_AMBIENT_ALPHA','4'), @('VICTORY_D3D12_DRED','faults'))) {
+    Check ($vnProf[$kv[0]] -eq $kv[1]) ("vn profile sets {0}={1}" -f $kv[0], $kv[1])
+}
 
 ''
 "{0} checks passed, {1} failed" -f $script:pass, $script:fail

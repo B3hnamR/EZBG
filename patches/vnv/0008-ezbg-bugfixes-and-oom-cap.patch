@@ -1,0 +1,306 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+index 716e2ea5..a6a9cd1e 100644
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -282,6 +282,11 @@ pub(crate) struct HostHeap {
+     spanned: Slots,
+     /// Last remap processed by this heap. The lock also serializes its passes.
+     remap_cursor: Mutex<u64>,
++    /// Unique identifier for per-heap `PAGE_WRITTEN` tracking (and Drop cleanup).
++    /// Credit: TaynanGT/Vice-Tay bc44a9f / ProjectLeonida/mandy PR #2852, GPL-3.0-or-later.
++    heap_id: u64,
++    page_writes_kept: std::sync::atomic::AtomicBool,
++    bake_page_written: Mutex<Vec<(u64, u64)>>,
+     /// Hardware ray tracing (`VICTORY_HW_RT=1`): the title's slots holding a
+     /// ray-tracing structure's view, by the console structure's address, so
+     /// [`HostHeap::refresh_tlas`] points them at the host structure when it
+@@ -1015,15 +1020,12 @@ impl Spans {
+ /// Title memory written behind the guards' back whose bytes are there
+ /// (DirectStorage's reads into physical pages, at the addresses the title
+ /// has them mapped; `crate::watch::title_memory_written`), since a texture
+-/// pass last took the ranges ([`page_written`]). Kept apart from
+-/// [`REMAPPED`] so that what such writes do is counted by itself.
+-static PAGE_WRITTEN: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+-/// Physical-page writes retained specifically for one-shot decoration/ped
+-/// texture bakes when `VICTORY_PAGE_WRITES` bit 2 is off (the default): normal
+-/// frames stay free of queue flooding while every bake still sees freshly
+-/// DirectStorage-streamed texture bytes immediately instead of waiting on
+-/// `RECHECK_FRAMES`.
+-static BAKE_PAGE_WRITTEN: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
++/// pass last took the ranges ([`page_written`]), per view heap (`heap_id`).
++/// Kept apart from [`REMAPPED`] so that what such writes do is counted by itself.
++/// Credit: TaynanGT/Vice-Tay bc44a9f / ProjectLeonida/mandy PR #2852, GPL-3.0-or-later.
++static PAGE_WRITTEN: Mutex<std::collections::BTreeMap<u64, Vec<(u64, u64)>>> =
++    Mutex::new(std::collections::BTreeMap::new());
++static NEXT_HEAP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+ 
+ /// Since the start: such ranges kept for a pass; ranges dropped because no
+ /// pass took them; slots of placed textures that held bytes of them when a
+@@ -1054,19 +1056,21 @@ pub(crate) fn page_written(at: usize, len: usize) {
+     if end <= SPANNED[0].load(Relaxed) || start >= SPANNED[1].load(Relaxed) {
+         return;
+     }
+-    let mut ranges = PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
++    let mut heaps = PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+     PAGE_WRITES[0].fetch_add(1, Relaxed);
+-    if let Some(last) = ranges.last_mut()
+-        && last.1 == start
+-    {
+-        last.1 = end;
+-        return;
+-    }
+-    if ranges.len() >= MOST {
+-        PAGE_WRITES[1].fetch_add(ranges.len() as u64, Relaxed);
+-        ranges.clear();
++    for ranges in heaps.values_mut() {
++        if let Some(last) = ranges.last_mut()
++            && last.1 == start
++        {
++            last.1 = end;
++            continue;
++        }
++        if ranges.len() >= MOST {
++            PAGE_WRITES[1].fetch_add(ranges.len() as u64, Relaxed);
++            ranges.clear();
++        }
++        ranges.push((start, end));
+     }
+-    ranges.push((start, end));
+ }
+ 
+ /// Recent title memory mappings, unmaps and writes, shared by all view heaps.
+@@ -3473,6 +3477,9 @@ impl HostHeap {
+             },
+             spanned: Slots::new((count + extra) as usize),
+             remap_cursor: Mutex::new(REMAPPED.lock().unwrap_or_else(|e| e.into_inner()).latest),
++            heap_id: NEXT_HEAP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
++            page_writes_kept: std::sync::atomic::AtomicBool::new(false),
++            bake_page_written: Mutex::default(),
+             has_tlas_slots: std::sync::atomic::AtomicBool::new(false),
+             tlas_slots: Mutex::default(),
+         };
+@@ -3588,6 +3595,14 @@ impl Drop for QueueGuard<'_> {
+     }
+ }
+ 
++impl Drop for HostHeap {
++    fn drop(&mut self) {
++        if *self.page_writes_kept.get_mut() {
++            PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.heap_id);
++        }
++    }
++}
++
+ impl HostHeap {
+     /// The queue of textures picked by index, locked by place `site`
+     /// (`super::queue_site`); the lock taken, a wait for it, and how long
+@@ -3834,7 +3849,12 @@ impl HostHeap {
+         } else {
+             self.queue(super::queue_site::OTHER).writes
+         };
+-        let noted = |ranges: &Mutex<Vec<(u64, u64)>>| !ranges.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
++        let written = PAGE_WRITTEN
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .get(&self.heap_id)
++            .is_some_and(|ranges| !ranges.is_empty());
++        let baked = !self.bake_page_written.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+         // This heap's cursor, then the history under one lock in that order
+         // (`refresh_remapped` does the same): a range another heap took is
+         // still news here.
+@@ -3843,7 +3863,7 @@ impl HostHeap {
+             let history = REMAPPED.lock().unwrap_or_else(|e| e.into_inner());
+             history.latest != cursor
+         };
+-        (writes, remapped || noted(&PAGE_WRITTEN) || noted(&BAKE_PAGE_WRITTEN))
++        (writes, remapped || written || baked)
+     }
+ 
+     /// Every title slot of the queue that is due at `frame`, and whether
+@@ -4017,14 +4037,19 @@ impl HostHeap {
+     /// are left to their draws. Counted either way; returns how many slots
+     /// it made due.
+     fn texture_slots_page_written(&self, frame: u64) -> usize {
+-        let ranges = std::mem::take(&mut *PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner()));
++        let ranges = PAGE_WRITTEN
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .get_mut(&self.heap_id)
++            .map(std::mem::take)
++            .unwrap_or_default();
+         if ranges.is_empty() {
+             return 0;
+         }
+         let due = crate::watch::page_writes() & 2 != 0;
+         let made_due = self.slots_written_under(&ranges, frame, due)[2];
+         if !due {
+-            let mut kept = BAKE_PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
++            let mut kept = self.bake_page_written.lock().unwrap_or_else(|e| e.into_inner());
+             kept.extend(ranges);
+             if kept.len() > 256 {
+                 join(&mut kept);
+@@ -4042,7 +4067,7 @@ impl HostHeap {
+     /// writes (DirectStorage completions) immediately (`due = frame`) right
+     /// before a one-shot ped/decoration bake draw.
+     pub(crate) fn texture_slots_bake_written(&self, frame: u64) -> usize {
+-        let mut ranges = std::mem::take(&mut *BAKE_PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner()));
++        let mut ranges = std::mem::take(&mut *self.bake_page_written.lock().unwrap_or_else(|e| e.into_inner()));
+         if ranges.is_empty() {
+             return 0;
+         }
+@@ -5158,6 +5183,9 @@ impl HostHeap {
+             });
+             match span {
+                 Some((start, end, first, held)) => {
++                    if !self.page_writes_kept.swap(true, Relaxed) {
++                        PAGE_WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).entry(self.heap_id).or_default();
++                    }
+                     SPANNED[0].fetch_min(start, Relaxed);
+                     SPANNED[1].fetch_max(end, Relaxed);
+                     placed.rule = stale_rule();
+diff --git a/crates/victory-gpu/src/list.rs b/crates/victory-gpu/src/list.rs
+index edd1e51e..d3bcd0f4 100644
+--- a/crates/victory-gpu/src/list.rs
++++ b/crates/victory-gpu/src/list.rs
+@@ -1047,6 +1047,20 @@ pub(crate) struct Barrier {
+     last: u64,
+ }
+ 
++/// With the title's UAV barrier on a depth-stencil texture, also emit a UAV
++/// barrier on its depth plane's twin ([`crate::resource::twin_plane_resource`]).
++/// Credit: sub-north/Subsystem 664d7ec6 / KyleS98/VIctory-Neo d533ce6 /
++/// ProjectLeonida/mandy 2cb6bdd4, GPL-3.0-or-later.
++#[cfg(windows)]
++fn plane_twin_barrier(b: &Barrier) -> Option<Barrier> {
++    use windows::core::Interface;
++    if b.kind != 2 || b.first.is_null() {
++        return None;
++    }
++    let plane = crate::resource::twin_plane_resource(b.first)?;
++    Some(Barrier { first: plane.as_raw().cast_const().cast(), ..*b })
++}
++
+ /// The barrier on host resources, or `None` if it names a resource the host
+ /// GPU does not have (buffers so far).
+ #[cfg(windows)]
+@@ -1289,7 +1303,7 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) ->
+         if crate::host::place::narrow_legacy() {
+             let mut host: Vec<Barrier> = barriers
+                 .iter()
+-                .filter_map(|b| host_barrier(list, b))
++                .flat_map(|b| host_barrier(list, b).into_iter().chain(plane_twin_barrier(b)))
+                 .collect();
+             use std::sync::atomic::Ordering::Relaxed;
+             use windows::Win32::Graphics::Direct3D12::*;
+@@ -1389,7 +1403,7 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) ->
+             // vanish. Seen in play, not yet understood.
+             let mut host: Vec<Barrier> = barriers
+                 .iter()
+-                .filter_map(|b| host_barrier(list, b))
++                .flat_map(|b| host_barrier(list, b).into_iter().chain(plane_twin_barrier(b)))
+                 .collect();
+             let (kept, all) = uav_waits(this, list, &mut host, on_buffers);
+             host.truncate(kept);
+diff --git a/crates/victory-gpu/src/pipeline/make.rs b/crates/victory-gpu/src/pipeline/make.rs
+index bc6330e3..5bc81759 100644
+--- a/crates/victory-gpu/src/pipeline/make.rs
++++ b/crates/victory-gpu/src/pipeline/make.rs
+@@ -76,8 +76,10 @@ pub(crate) struct Pending {
+     /// Until when (`crate::host::now_ms`) a compile put off for the PC's low
+     /// memory is not tried again.
+     retry_at: AtomicU64,
+-    /// This key exhausted memory inside D3D; its rebuilds share a rate limit.
+-    driver_oom: AtomicBool,
++    /// Number of times D3D returned E_OUTOFMEMORY for this key; rebuilds share
++    /// a rate limit and are capped at [`MAX_DRIVER_OOM_RETRIES`] retries so a
++    /// deterministic driver compiler fault cannot leak RAM in an infinite loop.
++    driver_oom_tries: AtomicU8,
+     /// The first frame whose draw of this pass over the screen was dropped
+     /// after the whole wait (`u64::MAX`: none, or already drawn since).
+     screen_dropped: AtomicU64,
+@@ -378,7 +380,7 @@ impl Pending {
+             waiters: AtomicU32::new(0),
+             building: Mutex::new(()),
+             retry_at: AtomicU64::new(0),
+-            driver_oom: AtomicBool::new(false),
++            driver_oom_tries: AtomicU8::new(0),
+         }
+     }
+ 
+@@ -417,9 +419,20 @@ impl Pending {
+                     Ok(pipeline) => {
+                         let guarded = crate::memguard::take_deferred();
+                         if driver_oom && pipeline.is_none() {
+-                            self.driver_oom.store(true, Ordering::Relaxed);
++                            let tries = self.driver_oom_tries.fetch_add(1, Ordering::Relaxed).saturating_add(1);
++                            if !guarded && tries > MAX_DRIVER_OOM_RETRIES {
++                                tracing::warn!(
++                                    shaders = ?self.shaders,
++                                    tries,
++                                    "EZBG: host pipeline refused after {tries} D3D12 E_OUTOFMEMORY failures; stopping retries to prevent driver leak"
++                                );
++                                (None, false)
++                            } else {
++                                (pipeline, true)
++                            }
++                        } else {
++                            (pipeline, guarded)
+                         }
+-                        (pipeline, guarded || driver_oom)
+                     }
+                     Err(_) => {
+                         tracing::warn!(shaders = ?self.shaders, "host pipeline build panicked");
+@@ -442,6 +455,11 @@ impl Pending {
+ /// is tried again.
+ const RETRY_AFTER_MS: u64 = 1000;
+ 
++/// Maximum D3D12 E_OUTOFMEMORY retries per pipeline key before settling as
++/// permanently refused. Prevents deterministic nvgpucomp64.dll compile faults
++/// from looping forever and leaking ~18 MB/attempt.
++const MAX_DRIVER_OOM_RETRIES: u8 = 2;
++
+ /// Across the process, at most four new attempts per second on keys previously
+ /// refused by D3D for memory. New keys and cache hits do not need a retry slot.
+ const DRIVER_RETRY_INTERVAL_MS: u64 = 250;
+@@ -473,7 +491,7 @@ impl Pending {
+             return false;
+         }
+         let now = crate::host::now_ms();
+-        now < at || (self.driver_oom.load(Ordering::Relaxed) && now < NEXT_DRIVER_RETRY.load(Ordering::Relaxed))
++        now < at || (self.driver_oom_tries.load(Ordering::Relaxed) > 0 && now < NEXT_DRIVER_RETRY.load(Ordering::Relaxed))
+     }
+ 
+     /// Called under this pipeline's build lock, so duplicate worker/draw asks
+@@ -484,7 +502,7 @@ impl Pending {
+             return false;
+         }
+         let now = crate::host::now_ms();
+-        now < at || (self.driver_oom.load(Ordering::Relaxed) && !reserve_driver_retry(&NEXT_DRIVER_RETRY, now))
++        now < at || (self.driver_oom_tries.load(Ordering::Relaxed) > 0 && !reserve_driver_retry(&NEXT_DRIVER_RETRY, now))
+     }
+ 
+     /// The build was put off for the PC's low memory: queued again by the next
+@@ -1062,7 +1080,7 @@ fn wait_for_pipeline(p: &Pending, started: Instant, budget: Duration) -> bool {
+     // only a future demand can queue another attempt.
+     while p.made.get().is_none()
+         && !p.retry_waits()
+-        && !(p.driver_oom.load(Ordering::Relaxed) && p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED)
++        && !(p.driver_oom_tries.load(Ordering::Relaxed) > 0 && p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED)
+     {
+         let rest = budget.saturating_sub(started.elapsed());
+         if rest.is_zero() {
+diff --git a/crates/victory-hle/src/modules/xmem.rs b/crates/victory-hle/src/modules/xmem.rs
+index e0fe8c7a..081588b3 100644
+--- a/crates/victory-hle/src/modules/xmem.rs
++++ b/crates/victory-hle/src/modules/xmem.rs
+@@ -2037,6 +2037,10 @@ fn arrange(base: usize, pages: &[usize]) {
+         {
+             slice.index = have;
+             owner.insert(have, other);
++        } else {
++            // No page had `want`: none has `have` once this one leaves it.
++            // Credit: ProjectLeonida/mandy PR #2836 (76746d35), GPL-3.0-or-later.
++            owner.remove(&have);
+         }
+         if let Some(slice) = table.pages.get_mut(number) {
+             slice.index = want;
