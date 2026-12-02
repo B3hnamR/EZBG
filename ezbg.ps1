@@ -230,11 +230,14 @@ function Invoke-Prepare([string]$Name) {
     $env:NO_COLOR = '1'
     $jobsN = if ($Jobs -gt 0) { $Jobs } else { [math]::Max(2, [int]([Environment]::ProcessorCount * 0.75)) }
     $paths = @((Join-Path $g 'shaders.rpf'), (Join-Path $g 'game_scarlett_master.exe'), (Join-Path $g 'XboxBvhBuilder.dll'), (Join-Path $g 'amd_fidelityfx_upscaler_xbox.dll'))
-    if ($Name -eq 'foxhound') {
-        # foxhound finds a translation only if it was made with the run's own
-        # switches (its launcher): translate under the fh set, no view limit.
-        $null = Set-ProfileEnvironment 'fh' @{} $g $env:VICTORY_CACHE_DIR $env:VICTORY_DATA_DIR 'prepare'
-    } else {
+    $prof = Get-DefaultProfile $Name
+    if ($Name -in 'foxhound', 'vnv', 'megafork') {
+        # shader_cache.rs keys translations on active profile switches (e.g.
+        # VICTORY_EARLY_DEPTH=1 on vn/fh, VICTORY_BVH_MISS/NAN_SCRUB on mf).
+        # Translating without the run's profile produced cache misses in play.
+        $null = Set-ProfileEnvironment $prof $Set $g $env:VICTORY_CACHE_DIR $env:VICTORY_DATA_DIR 'prepare'
+    }
+    if ($Name -ne 'foxhound') {
         $env:VICTORY_VIEW_LIMIT = '999999'
     }
     $env:VICTORY_HOST_WAVE = '32'
@@ -392,8 +395,10 @@ function Invoke-Play([string]$Name, [string]$Prof) {
         Write-Head 'warm: build the pipelines earlier runs used, before the game needs them'
         # the tools cannot ask the card as a run does: NVIDIA runs 32-lane waves
         if ($Name -eq 'foxhound') { $env:VICTORY_HOST_WAVE = '32' }
+        if ($Name -eq 'vnv') { $env:VICTORY_WARM_SHARED = '1' }
         $code = Invoke-Tool $x.Exe @('warm', '--used') $work
         if ($Name -eq 'foxhound') { Remove-Item Env:VICTORY_HOST_WAVE -ErrorAction SilentlyContinue }
+        if ($Name -eq 'vnv') { Remove-Item Env:VICTORY_WARM_SHARED -ErrorAction SilentlyContinue }
         Write-Log $(if ($code -eq 0) { 'warm done (already-built pipelines are skipped)' } else { "warm ended with $code; the game builds what is left as it needs them" }) $(if ($code -eq 0) { 'ok' } else { 'warn' })
     } elseif ($warmable -and -not $NoWarm) {
         Write-Log 'warm skipped: no pipeline book yet (this run writes it; the next run warms from it)' 'info'
@@ -505,9 +510,12 @@ switch ($Command) {
     'warm' {
         $n = Get-SourceOrDefault
         $x = Resolve-RunExe $n -Diag:$Diag
-        $env:VICTORY_CACHE_DIR = Join-Path (Get-Path2 'cache') $n
-        $env:VICTORY_DATA_DIR = Join-Path (Get-Path2 'data') $n
-        $env:VICTORY_GAME_DIR = Get-Path2 'game_dir'
+        $cache = Join-Path (Get-Path2 'cache') $n
+        $data = Join-Path (Get-Path2 'data') $n
+        $g = Get-Path2 'game_dir'
+        $prof = Get-DefaultProfile $n
+        $null = Set-ProfileEnvironment $prof $Set $g $cache $data 'warm'
+        if ($n -eq 'vnv') { $env:VICTORY_WARM_SHARED = '1' }
         Write-Head 'warm the pipelines earlier runs used'
         $null = Invoke-Tool $x.Exe @('warm', '--used') (Get-SourceDir $n)
     }

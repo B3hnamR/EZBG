@@ -273,6 +273,9 @@ foreach ($case in @(@('0', $true), @('1', $true), @('2', $true), @('3', $false),
 }
 $vnvDir = Get-SourceDir 'vnv'
 Check ($vnvDir -like '*\src\vnv') "Get-SourceDir vnv points to src\vnv (got '$vnvDir')"
+$ezbgText = [IO.File]::ReadAllText((Join-Path $root 'ezbg.ps1'))
+Check ($ezbgText.Contains("if (`$Name -in 'foxhound', 'vnv', 'megafork')")) 'Invoke-Prepare loads profile env for vnv/megafork/foxhound so shader cache keys match play'
+Check ($ezbgText.Contains("VICTORY_WARM_SHARED = '1'")) 'ezbg warm enables VICTORY_WARM_SHARED=1 for vnv library persistence'
 
 ''
 "{0} checks passed, {1} failed" -f $script:pass, $script:fail
