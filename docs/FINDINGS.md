@@ -1775,3 +1775,112 @@ Found while doing M4: every generic profile pins VICTORY_CARD_BUFFERS_MB=512 (sa
 balanced, max, rt, diag), the mf family 1024, handheld 256. The card-scaled value
 from this afternoon therefore reaches only vn. Left as is (never measured on this
 card for those sources) and documented in OPTIONS.md with the -Set to try it.
+
+## 2026-12-01 - Built vnv e1251c31 (v2026.11.30.03) with patches 0001-0007
+`state\builds\vnv-e1251c31-release.exe`: 16,764,928 bytes, built 2026-12-01 06:42:08,
+SHA-256 `F8654DF0AFF69F459FD6689857083D65741666343F5354F3EF088496BD7AE793`.
+All 7 patches in `patches\vnv` applied plainly (`git apply`). Unbenched at time of
+writing; `ezbg prepare vnv` + `ezbg warm vnv` + 60 s bench pending VRAM clearance.
+
+## 2026-12-02 - Repository audit: ProjectLeonida/mandy (ce08fea0) and tshadofr/Leila (9f22c1ab)
+
+Decision: stay on `vnv` (`trustno1-coder/VIctory-NVIDIA` `e1251c31`) + our 7 patches.
+Do not switch to `Leila` (its `vnv` base `93008750` is 2,242 commits behind our pin,
+with ~21 of its 32 patches already upstreamed into `e1251c31`) and do not switch to
+`mandy` (all 675 env vars renamed `LEONIDA_*`, diverged crate tree, tuned around 16 GB
+Series X cards; top perf deltas are 20-90 lines each and can be written cleanly on `vnv`
+after `e1251c31` is benched). Reconsider an A/B against `mandy` only if `e1251c31` fails
+to recover our 17 fps baseline after switch isolation.
+
+### ProjectLeonida/mandy (GPL-3.0, d3d12/ runtime @ ce08fea0 / 1abef08d)
+Verified missing in `D:\ABDM\GTA6\Work\src\vnv` (`e1251c31`):
+- Confirmed bugs present in our `e1251c31`:
+  - PR #2836 (`76746d35`, +23/-0): `crates/victory-hle/src/modules/xmem.rs:2035-2045`
+    `arrange()` never removes `have` from `owner` when moving a page to an unowned slice,
+    allowing a later page in the same call to swap it back.
+  - PR #2852 (`2705632c`, +97/-25): `crates/victory-gpu/src/descriptor/host.rs:1020-1026`
+    single global `PAGE_WRITTEN` / `BAKE_PAGE_WRITTEN` lists drained by the first view
+    heap, starving other bound view heaps of DirectStorage physical-page updates.
+  - `2cb6bdd4` (+20/-1): `crates/victory-gpu/src/list.rs` depth UAV barrier does not wait
+    for `resource::twin_plane_resource` (present in `resource.rs:490`, unused in `list.rs`).
+- High-ROI performance deltas (all author-measured on RTX 4060 Ti 16 GB / RX 6800,
+  unverified on our RTX 3080 10 GB):
+  - `955e7d9c` + `19d3484d` (`LEONIDA_BATCH_HEAP_READS`, `draw.rs` +45/-13): indirect
+    batches stay open past programs that only read heap-picked views (clamp passes
+    928 -> 175-186/frame, GPU -3.67 ms, frame median -2.11 ms, run d310).
+  - `51fbf718` + `f85d1790a` (`LEONIDA_WC_SUBRANGE_NO_BACK`, `shadow.rs` +19/-3) and
+    `LEONIDA_GPU_READ_ONLY_NO_BACK`: excludes the 47 MB write-combined (`0x2404`) and
+    GPU-RO subranges of the mixed 147-174 MB 32-bit graphics heap copy (-0.99 ms GPU and
+    -0.99 ms submit thread, run d317; whole-copy `VICTORY_WC_NO_BACK` misses it).
+  - `d367675c7` (`LEONIDA_INDEX_HEAP_SPANS`): incrementally updates per-copy heap buffer
+    spans (-1.61..-1.64 ms median on 4060 Ti, -4.8 ms walking on RX 6800).
+  - `LEONIDA_TAKE_BLOCKS`: compares dirty card-copy pages in 4 KiB blocks before upload
+    (27-28 -> 10 MB/frame, -1.69 ms median / -1.84 ms GPU / -1.87 ms submit, run d271).
+  - `LEONIDA_SECTION_MB=16`: 16 MiB physical-page sections (walking median 105.1 -> 91.7 ms,
+    p90 139.3 -> 113.9 ms).
+  - AVX2 / CPU PRs: #2699 (`653f60d3`, `merge_piece_avx2`), #2689 (`da56079c`, 32-byte
+    descriptor `changed_records`), #2695 (`0259473b`, `Layout::detile`/`tile`), #2690
+    (`3ee508b4`, BCPack AVX2 lanes), `357c7102` (reuse CB fills), `6fe30fb9` (inline first
+    CB slot), `b4d32890` (send prepared lists in order), `LEONIDA_TEXTURE_HASH_BACKOFF`
+    (-0.76..-1.67 ms median) + AES-NI `digest_aes`, `VIctory-lap` cuts (`LIST_FRONTS`,
+    `FRONTS_LEAN`, `SEND_TAKE_BESIDE`, `CLOSED_AHEAD`, `KEEP_BY_LIST`, `ENTRY_ONCE`).
+  - Shader translator batch (re-translates cache): `d905b003` (`HOST_FLOAT`, from foxhound
+    `9b11fac5`), #2687 (`bf964448`, hoist uniform `createHandleFromHeap`), #2862 (`bc332322`,
+    cache immediate sampler handles in entry block), `paired.rs` (water `CS_TransmissionVolumetrics`
+    at <0.3 ms + 33 approximate compute shaders + multi-wave `CS_DefragHeap`), #2750 (`fxhash`
+    -10..15% translate wall), #2788 (compact BDD unique table -3% wall).
+  - Visual/stability: `LEONIDA_REFLECT_MOST=0.5` (glowing eyes / oily indoor floors),
+    `LEONIDA_AMBIENT_ALPHA=4` (white indoor specks), #2904 (`AMBIENT_GREEN`/`BLUE`),
+    `LEONIDA_FG_RESET_STALE` (frame gen reset across pause/map), `LEONIDA_CROSS_COPY`,
+    #2826 (`REAPER_LIMIT`), `LEONIDA_CVT_SATURATE` / `LSHL_ADD_SCC`, `65f372c0` (first
+    masked draw coverage).
+- Note: PR #2865 (`feat/rtx3090-vram-perf-and-translator`) targets `mandy`'s legacy Vulkan
+  `runtime/` + `rdna2spirv`, not `d3d12/`.
+- Already present in our `vnv e1251c31` (do not re-port): `XTaskQueueTerminate` composite
+  fix (`xasync.rs:794`), unlocked pool growth (`pool.rs:2014`), `bcpack.rs` BC7 dictionary
+  fix, `static-samplers.txt` priming (`pipeline/samplers.rs`), `VICTORY_LDS_BOUNDS` + 25
+  face exemptions (`facewatch.rs`), `MINMAX_NONZERO`/`MED3_CLAMP`, `UPLOAD_GUARD`,
+  `PICKED_WRITES`, `CARD_ROOM_FOR_TARGETS_SETTLE_MS`, `SKIP_BINK`, `VICTORY_CONTROLS`,
+  `VICTORY_D3D12_DRED=faults` (`host.rs:3111`), `VICTORY_WARM_SHARED=1` (`warm.rs:324`),
+  `texback.rs` thread-local `TILED` scratch reuse.
+- Measured and rejected by `mandy` (negative evidence): `COPYBACK_ELIDE` (+400 ms),
+  `CARD_WINDOWS_MB=1024 + CARD_RESERVE_BUDGETS` (57 -> 66 ms), `MESH_AMPLIFY` (+4.4 ms),
+  `MESH_COUNTS` (+1.7 ms GPU), `SEND_CHANGED` (+0.8 ms median / +5.1 ms submit),
+  `MERGE_CARD_COPIES=0` (+53 ms), `RELAY_EACH` / `SUBMIT_FRAMES=3`, `D3D12_BACKGROUND=0`
+  (80 -> 118.6 ms), `PORT_CONSTANTS=1` (290 ms), `WRITE_SITES` (~0 ms).
+- Tooling notes: `play-nvidia.ps1` checks `NVIDIA\DXCache\*.nvph` against the 4 GB cap and
+  detects emptied caches via `driver-cache-files.txt`; `D3D12_DRED=faults` saved ~6% GPU
+  busy vs `light`.
+
+### tshadofr/Leila (GPL-3.0, v1.0.0 @ 9f22c1ab)
+- Same `VIctory-NVIDIA` patch-series model (`engine/BASE` = `93008750` + 32 patches) plus
+  portable Tauri/WebView2 launcher (`launcher/src-tauri/`).
+- 21 of 32 patches are already upstream in our `vnv e1251c31` (including `mirror.rs`,
+  `samplers.rs`, `sky_miss_left_out`, `tabled_out`, `DESCRIPTORS_VOLATILE`, ambient NaN/Inf
+  clear, `outside_sorted_into`, `Blocks::all`, refresh pre-filter before `ask_ahead`,
+  `TITLE_WATCHDOG`, `MEMORY_NEAR`, `COMMIT_GROWTH`, `HDR_CLAMP`, `early-pipelines.txt`,
+  `WM_SETICON` / `VICTORY_ICON`, and the 4 LDS hashes).
+- Real deltas not in `vnv e1251c31`:
+  - Patch `0010` (`VICTORY_PLACED_TITLE` + `VICTORY_PLACED_UNDECLARED`, +80 lines in
+    `host.rs` / `host/place.rs`): `vnv e1251c31` already has `VICTORY_FILL_TITLE`
+    (`host.rs:5916`, currently unset in our `vn` profile) but lacks `PLACED_TITLE`;
+    measured 88.5 -> 73.9 ms median when upload fills stall behind flights.
+  - Patch `0012` (`VICTORY_TRIM_BELOW_MB=8192`, `VICTORY_TRIM_GENTLE=1`, `residency.rs`
+    +164 lines): paced 16 MiB working-set trimmer with 2 ms pauses (avoids harsh
+    `K32EmptyWorkingSet` spikes under RAM pressure).
+  - Patch `0004` (`VICTORY_POOL_GATE` + `VICTORY_WATER_TILE_SLOTS`): hard-gates 64 MiB
+    texture pool growth against real VRAM + reserves.
+  - Patch `0008` (`paired.rs`, prefer `mandy`'s newer version), `0015-0016` (`SAVE_CAPTURE`
+    JSON story saves), `0017-0019` (native F4 mod menu hooking the game's deferred cheat
+    queue + model streaming wait for vehicle spawns), `0032` (`run.rs` writes default
+    `bindings.ini` + trims F1 menu under external launcher).
+- Launcher ideas to borrow: `engine/translator-key.ps1` (hashes translator sources so
+  GPU-only patches skip full shader re-translation), `game_settings.rs` (`settings.xml`
+  UI-resolution / graphics patching with `.original` backup).
+
+### EZBG Phase 1 fixes (2026-12-02)
+- `lib/Evidence.ps1`: added `Test-BenchCompilerIdle` and relaxed `Wait-Bench` from strict
+  `compiling -eq '0'` to `0..2` (recording `compiling_max` in `bench.json`) so 1-2 stuck
+  `slow-pipelines.txt` shaders cannot stall the 60 s bench window (seen in run `232148`).
+- Verified `ezbg.ps1:311,317` `Get-SourceDir $Name` already resolves to
+  `D:\ABDM\GTA6\Work\src\vnv\bindings.ini` (present on disk).

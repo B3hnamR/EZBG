@@ -267,19 +267,28 @@ function Join-Args([string[]]$Items) {
 }
 
 # Hands-free measurement (play -Seconds N): waits until the 3D scene is steady
-# (10 steady samples of 3,000+ draws at 5+ fps and no reported compilation), takes
-# the next N seconds, writes bench.json, then allows a few seconds for the HUD
-# to take screenshots before closing the game.
+# (10 steady samples of 3,000+ draws at 5+ fps and at most 2 slow pipelines in
+# flight), takes the next N seconds, writes bench.json, then allows a few
+# seconds for the HUD to take screenshots before closing the game.
+# Requiring strictly 0 stalled on runs where 1-2 slow-pipelines.txt shaders
+# lingered at compiling=1 indefinitely (e.g. run 20261130-232148-vn).
+function Test-BenchCompilerIdle([string]$Value, [int]$MaxCompiling = 2) {
+    $n = 0
+    if (-not [int]::TryParse($Value, [ref]$n)) { return $false }
+    return ($n -ge 0 -and $n -le $MaxCompiling)
+}
+
 function Wait-Bench([System.Diagnostics.Process]$Game, [string]$RunDir, [int]$Seconds) {
     $csv = Join-Path $RunDir 'hud.csv'
     $deadline = (Get-Date).AddMinutes(8)
     $from = $null
     $after = -1
     $measureDeadline = $null
-    Write-Log "bench: waiting for a steady 3D scene and an idle compiler, then $Seconds s with no input" 'info'
+    $maxComp = 2
+    Write-Log "bench: waiting for a steady 3D scene and a quiet compiler (<= $maxComp), then $Seconds s with no input" 'info'
     while (-not $Game.HasExited) {
         Start-Sleep -Seconds 2
-        if ((Get-Date) -gt $deadline -and -not $from) { Write-Log 'bench: no steady scene with an idle compiler in 8 minutes; closing' 'warn'; break }
+        if ((Get-Date) -gt $deadline -and -not $from) { Write-Log 'bench: no steady scene with a quiet compiler in 8 minutes; closing' 'warn'; break }
         if ($from -and (Get-Date) -gt $measureDeadline) { Write-Log 'bench: HUD samples stopped before measurement finished; closing' 'warn'; break }
         if (-not (Test-Path -LiteralPath $csv)) { continue }
         $rows = @(Import-Csv -LiteralPath $csv -Delimiter ';')
@@ -289,7 +298,7 @@ function Wait-Bench([System.Diagnostics.Process]$Game, [string]$RunDir, [int]$Se
         if (-not $from) {
             $run = 0
             foreach ($r in $rows) {
-                $idle = (-not $known) -or ($r.compiling -eq '0')
+                $idle = (-not $known) -or (Test-BenchCompilerIdle $r.compiling $maxComp)
                 if ([int]$r.t_s -gt $after -and $idle -and $r.draws -and [int]$r.draws -ge 3000 -and $r.fps -and [double]$r.fps -ge 5) { $run++ } else { $run = 0 }
                 if ($run -ge 10) {
                     $from = [int]$r.t_s + 1
@@ -302,7 +311,7 @@ function Wait-Bench([System.Diagnostics.Process]$Game, [string]$RunDir, [int]$Se
         }
         $last = if ($rows.Count) { [int]$rows[-1].t_s } else { 0 }
         $window = @($rows | Where-Object { [int]$_.t_s -ge $from -and [int]$_.t_s -lt $from + $Seconds })
-        $invalid = @($window | Where-Object { $known -and $_.compiling -ne '0' })
+        $invalid = @($window | Where-Object { $known -and -not (Test-BenchCompilerIdle $_.compiling $maxComp) })
         if ($invalid.Count) {
             $after = [int]$invalid[-1].t_s
             $from = $null
@@ -313,6 +322,8 @@ function Wait-Bench([System.Diagnostics.Process]$Game, [string]$RunDir, [int]$Se
             $w = @($window | Where-Object { $_.fps })
             $f = @($w | ForEach-Object { [double]$_.fps } | Sort-Object)
             $ms = @($w | ForEach-Object { [double]$_.ms } | Sort-Object)
+            $compVals = if ($known) { @($window | ForEach-Object { $n = 0; if ([int]::TryParse($_.compiling, [ref]$n)) { $n } }) } else { @() }
+            $compMax = if ($compVals.Count) { ($compVals | Measure-Object -Maximum).Maximum } else { $null }
             $pick = { param($a, $q) if ($a.Count) { $a[[math]::Min($a.Count - 1, [int][math]::Floor(($a.Count - 1) * $q))] } else { $null } }
             $res = [ordered]@{
                 seconds = $f.Count; from_s = $from
@@ -321,6 +332,7 @@ function Wait-Bench([System.Diagnostics.Process]$Game, [string]$RunDir, [int]$Se
                 ms_median = & $pick $ms 0.5
                 draws_median = & $pick @($w | ForEach-Object { [int]$_.draws } | Sort-Object) 0.5
                 vram_mib_median = & $pick @($w | ForEach-Object { [double]$_.vram_mib } | Sort-Object) 0.5
+                compiling_max = $compMax
             }
             Write-Json (Join-Path $RunDir 'bench.json') ([pscustomobject]$res)
             Write-Log ("bench: median {0} fps, 10% low {1}, 1% low {2}, mean {3} ({4} s, {5} draws)" -f $res.fps_median, $res.fps_p10, $res.fps_p1, $res.fps_mean, $res.seconds, $res.draws_median) 'ok'

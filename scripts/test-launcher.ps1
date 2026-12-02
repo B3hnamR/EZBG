@@ -265,6 +265,15 @@ foreach ($sample in @(
     if ($sample -like '*frame gen*') { Check ($cm.Groups[2].Value -eq '32') "caption fg fps parsed: $sample" }
 }
 
+'=== Wait-Bench compiler tolerance (lib\Evidence.ps1) and bindings.ini source lookup'
+. (Join-Path $root 'lib\Evidence.ps1')
+. (Join-Path $root 'lib\Source.ps1')
+foreach ($case in @(@('0', $true), @('1', $true), @('2', $true), @('3', $false), @('20', $false), @('-1', $false), @('', $false), @('bad', $false))) {
+    Check ((Test-BenchCompilerIdle $case[0] 2) -eq $case[1]) ("Test-BenchCompilerIdle '{0}' (max 2) -> {1}" -f $case[0], $case[1])
+}
+$vnvDir = Get-SourceDir 'vnv'
+Check ($vnvDir -like '*\src\vnv') "Get-SourceDir vnv points to src\vnv (got '$vnvDir')"
+
 ''
 "{0} checks passed, {1} failed" -f $script:pass, $script:fail
 if ($script:fail) { exit 1 }
