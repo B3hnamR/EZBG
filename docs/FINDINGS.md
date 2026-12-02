@@ -1884,3 +1884,51 @@ Verified missing in `D:\ABDM\GTA6\Work\src\vnv` (`e1251c31`):
   `slow-pipelines.txt` shaders cannot stall the 60 s bench window (seen in run `232148`).
 - Verified `ezbg.ps1:311,317` `Get-SourceDir $Name` already resolves to
   `D:\ABDM\GTA6\Work\src\vnv\bindings.ini` (present on disk).
+
+## 2026-12-02 - Benching vnv e1251c31 before and after patches 0008 + 0009
+
+### Run `20261202-045428-vn` (unpatched `e1251c31`, 0001..0007): 12.0 fps median (ROOT CAUSE FOUND)
+- 60 s steady kitchen (`draws_median = 7,157`): **12.0 fps median** (`86.1 ms`), 10% low
+  **9.0**, 1% low **1.0**, mean **11.08 fps** (vs `41adb551` `070849`: 17.0 fps / 59.6 ms).
+- **Root cause of the 17 -> 12 fps regression:** 6-9 compute shaders (`b3e7781d53ff8326`,
+  `f7c4f227a2a4c4b2`, `ae83305f523f4b1b`, `77a7af30c430cd16`, `5b6eed17c131f881`,
+  `21d27f785da6d2b1`, `8080af82aaac33df`, `098fc28e44347a00`, `9aa4a785e0800cda`) that
+  compiled in 0-2 ms on `41adb551` crash `nvgpucomp64.dll` (`0xc0000005` -> `E_OUTOFMEMORY`)
+  on `e1251c31` even with 11.9 GB free RAM. `pipeline/make.rs` retried them every 1,000 ms
+  forever (285 crashes in 2.8 min), leaking ~18 MB/attempt (`unnamed` RAM grew 2,970 ->
+  7,594 MB = **+4.62 GB in 94 s**), dropping free physical RAM to 305 MB and paging 6.8 GB
+  to disk (`game ms` 14.2 -> 28-38 ms, present wait 10-13 -> 36-74 ms).
+- Shared GPU memory ("IN RAM") was 5.36 GB (lower than 17 fps baseline's 7.27 GB) — NOT
+  the cause of the fps drop.
+- Also found `ezbg prepare` was pinning `VICTORY_VIEW_LIMIT=999999` vs RTX 3080's probed
+  `1000000`, missing the shader cache on launch.
+- Upstream notice: `trustno1-coder/VIctory-NVIDIA` received a DMCA takedown on 2026-12-01
+  (HTTP 451). Local `Work\src\vnv` (`e1251c31`) and `state\builds\` EXEs are intact.
+
+### Run `20261202-052314-vn` (`e1251c31` + patches 0008 & 0009, SHA-256 `7C9535B8AEF6AFB0...`): **18.0 fps median (+6.0 fps)**
+- Build: `state\builds\vnv-e1251c31-release.exe` (16,783,360 bytes, 2026-12-02 05:22:27,
+  SHA-256 `7C9535B8AEF6AFB09B605D17AB4454F7D1680124CD0CB808C6C0A49B126ACC1A`).
+- Patch `0008`: capped `driver_oom` retries at 2 in `pipeline/make.rs`; ported `mandy`
+  `#2836` (`xmem.rs` `arrange` stale owner), `#2852` (per-heap `PAGE_WRITTEN`), and
+  `2cb6bdd4` (depth-plane twin UAV barrier).
+- Patch `0009` + `vn` profile: `VICTORY_TAKE_BLOCKS=1` (`mandy 6d0ba44f`),
+  `VICTORY_WC_SUBRANGE_NO_BACK=1` (`mandy 51fbf718`), `VICTORY_FILL_TITLE=1` +
+  `VICTORY_PLACED_TITLE=1` (`Leila 0010`), `VICTORY_AMBIENT_ALPHA=4` (`mandy 915f7654`),
+  `VICTORY_D3D12_DRED=faults`.
+- Results (60 s steady kitchen, `draws_median = 7,267`):
+  - **18.0 fps median** (`55.4 ms`, peak **20.5 fps** / `48.9 ms`), **10% low 16.0 fps**
+    (up from 9.0), **1% low 6.0 fps** (up from 1.0), **mean 17.67 fps** (up from 11.08).
+  - Beats both `045428` (**+6.0 fps / -30.7 ms**) and our old `41adb551` 7k-draw kitchen
+    baseline `070849` (**17.0 -> 18.0 fps**, 10% low **15.0 -> 16.0**, mean **16.15 -> 17.67**).
+  - `nvgpucomp64.dll` crashes cut **285 -> 25** (capped at 3 tries per shader); private RAM
+    held flat at **21.4-21.8 GB** instead of leaking to 24.1+ GB; `game ms` dropped **28-38 ->
+    8-9 ms**; title present wait dropped **36-74 -> 5-8 ms**; `TAKE_BLOCKS` cut card uploads
+    **35 MB -> 9.9 MB/frame**; `compiling` dropped to **0**; white indoor specks cleaned by
+    `AMBIENT_ALPHA=4`.
+- Remaining issues to fix next:
+  1. Horizontal dark lines/webbing around Jason's neck/shoulders remain on `e1251c31` (clean
+     on `41adb551`), alongside 8-9 compute shaders failing `CreateComputePipelineState` with
+     `E_OUTOFMEMORY` (which also still trips EZBG's `OUT OF MEMORY` HUD badge on stderr match).
+  2. Still CPU-runtime-prep bound (`prep 42-45 ms`, GPU 62-74% / `wait GPU 0 ms`): next
+     high-ROI targets are `BATCH_HEAP_READS` (`mandy 955e7d9c`), `INDEX_HEAP_SPANS`
+     (`mandy d367675c7`), `SECTION_MB=16`, and AVX2 shadow/descriptor scans.
